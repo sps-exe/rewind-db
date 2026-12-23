@@ -4,7 +4,7 @@ A bank ledger that never saves a balance. It saves every deposit, withdrawal and
 
 **Try it: https://sps-exe.github.io/rewind-db/** (no account needed)
 
-![Balances on the left and the list of every move on the right, with a form for moving money](docs/app.webp)
+![An adding machine whose paper roll lists every move, next to the balances and a form for moving money](docs/app.webp)
 
 *Pretend people and pretend money.*
 

@@ -97,9 +97,12 @@
         </div>
 
         <section class="book" aria-labelledby="book-title">
-          <h2 id="book-title">Every move, newest first</h2>
+          <div class="machine" id="machine">
+            <p class="display" aria-hidden="true"><span id="display-text"></span><strong id="display-total"></strong></p>
+            <h2 id="book-title">Every move, newest first</h2>
+          </div>
+          <div class="tape"><ol id="moves" reversed></ol></div>
           <p>The bank only ever adds to this list. Press a move to see exactly what was written.</p>
-          <ol id="moves" reversed></ol>
         </section>
       </div>
 
@@ -113,7 +116,7 @@
   </main>
 
   <footer>
-    <span>Made by a student team at the Zero-to-One Hackathon, 2026.</span>
+    <span>Made by Shaurya Pratap Singh. The first version was a team project at the Zero-to-One Hackathon, 2026.</span>
     <button type="button" id="reset" hidden>Start over with a new bank</button>
   </footer>
 
