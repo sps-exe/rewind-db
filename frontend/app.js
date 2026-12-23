@@ -396,6 +396,7 @@ $('lab-account').onchange = () => TESTS.forEach(([path]) => show(`test-${path}`,
 
 async function open() {
   $('bank').hidden = $('reset').hidden = true;
+  $('retry').hidden = true;
   $('loading').hidden = false;
   show('loading', inBrowser ? 'Opening the bank… The first visit takes a few seconds.' : 'Opening the bank…', 'wait');
   try {
@@ -412,14 +413,17 @@ async function open() {
     $('bank').hidden = false;
     $('reset').hidden = !inBrowser;
     goTo('move');
-  } catch {
-    show('loading', inBrowser
-      ? 'The bank could not open. Check your internet, then load this page again.'
-      : 'The bank’s server is not running. Start it, then load this page again.', 'bad');
+  } catch (error) {
+    console.error(error);
+    show('loading', !inBrowser ? 'The bank’s server is not running. Start it, then try again.'
+      : navigator.onLine ? 'The bank could not open. Its files did not load, or something in the page broke.'
+        : 'You are offline. The bank needs the internet to open.', 'bad');
+    $('retry').hidden = false;
   }
 }
 
 $('demo-note').hidden = !inBrowser;
+$('retry').onclick = () => location.reload();
 $('reset').onclick = () => {
   if (busy) return;
   bank.wipe();
