@@ -17,7 +17,7 @@
   <main>
     <div class="intro">
       <h1>The bank that remembers every move</h1>
-      <p>It never trusts a saved balance. It writes down every move and adds them up. So when it crashes, no money is lost.</p>
+      <p>Most apps save only the latest balance. If a crash loses that number, nobody can prove what it was. This bank writes down every move instead, so it can always add them up again.</p>
       <p class="demo" id="demo-note" hidden>Pretend people and money. The bank is this project’s real Python code, running inside this page.</p>
     </div>
 
@@ -56,20 +56,27 @@
               <button class="main" type="submit">Move the money</button>
             </form>
             <div class="result" id="move-result" role="status"></div>
+            <ol class="log" id="move-log" aria-label="What the bank did"></ol>
             <button class="main" type="button" id="to-crash" hidden>Next: crash the bank</button>
           </section>
 
           <section class="panel" data-panel="crash">
             <h2>Crash the bank</h2>
-            <p>This is like pulling the plug. The bank forgets every balance it worked out. Only its list of moves is left.</p>
+            <p>A bank is a program on a computer. It keeps the balances in its memory, because that is fast. If the power fails or the program breaks, everything in its memory is gone.</p>
+            <p>Press the button to stop the program for real. Watch the balances, and watch the paper.</p>
             <button class="main danger" type="button" id="crash">Crash the bank</button>
           </section>
 
           <section class="panel" data-panel="rebuild">
             <h2 id="rebuild-title">Bring it back</h2>
             <p id="rebuild-text"></p>
+            <div class="after-crash" id="after-crash">
+              <div class="lost"><h3>Gone</h3><p>The balances in memory</p><ul id="lost"></ul></div>
+              <div class="safe"><h3>Still here</h3><p>The paper list</p><strong id="safe"></strong></div>
+            </div>
             <button class="main" type="button" id="rebuild">Bring the bank back</button>
             <div class="result" id="rebuild-result" role="status"></div>
+            <ol class="log" id="rebuild-log" aria-label="How the bank added up the moves" tabindex="0"></ol>
             <button class="main" type="button" id="to-rewind" hidden>Next: go back in time</button>
           </section>
 
@@ -113,7 +120,7 @@
 
       <section class="lab" id="lab" aria-labelledby="lab-title">
         <h2 id="lab-title">Try to break it</h2>
-        <p>Each test runs on a copy, so your bank stays as it is.</p>
+        <p>Five things that go wrong in real banks. Break a copy of an account on purpose, and watch how the bank notices.</p>
         <label>Whose account?<select id="lab-account"></select></label>
         <ul id="tests"></ul>
       </section>

@@ -18,6 +18,7 @@ Most apps keep only the latest value, such as a balance of $500. If that number 
 - Crashes the bank and rebuilds every balance from the list
 - Shows the balances after any earlier move
 - Breaks a copy of the ledger on purpose: a repeated event, a missing one, two in the wrong order, a faked balance, and the same money spent twice
+- Explains itself: every action shows what the bank did line by line, and every break shows the damaged list, what would have happened without the check, and the rule that caught it
 
 ## How it works
 

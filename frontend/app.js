@@ -147,6 +147,19 @@ function readAmount(id, smallest) {
   throw new Error(isAmount && Number(text) > 1e9 ? 'That is too much. The most is $1,000,000,000.' : 'Type an amount like 20 or 12.50.');
 }
 
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const pause = ms => new Promise(done => setTimeout(done, calm.matches ? 0 : ms));
+
+/* Prints log lines one after another, so they can be followed. */
+async function print(list, lines, ms = 550) {
+  for (const { kind, text } of lines) {
+    if (!list.isConnected) return;
+    list.append(make('li', kind, text));
+    list.scrollTop = list.scrollHeight;
+    await pause(ms);
+  }
+}
+
 /* What the page knows */
 
 let accounts = [];   // the present, or null after a crash
@@ -197,6 +210,7 @@ function drawAccounts(list, validation) {
       make('span', 'face', [...account.owner][0].toUpperCase()),
       make('span', 'who', account.owner),
       make('strong', '', account.balance === null ? '?' : dollars(account.balance)));
+    card.dataset.id = account.account_id;
     if (account.status === 'frozen') card.append(make('small', '', 'Frozen'));
     return card;
   }));
@@ -234,22 +248,34 @@ function rollTo(position) {
   [...$('moves').children].forEach((row, i) => row.classList.toggle('later', moves.length - i > position));
 }
 
+/* What each event does to its own account */
+const CHANGES = {
+  AccountCreated: event => Number(event.initial_balance),
+  MoneyDeposited: event => Number(event.amount),
+  MoneyWithdrawn: event => -event.amount,
+  TransferInitiated: event => -event.amount,
+  TransferReceived: event => Number(event.amount),
+};
+
 /* After a crash: goes through the paper from the first move and adds the money up again. */
 async function addUp() {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const rows = [...$('moves').children].reverse();
+  const balances = {};
+  const ms = Math.min(420, 6000 / moves.length);
   let total = 0;
   $('machine').classList.remove('off');
   $('display-text').textContent = 'Adding up';
   for (const [i, events] of moves.entries()) {
     for (const event of events) {
-      if (event.type === 'AccountCreated') total += Number(event.initial_balance);
-      if (event.type === 'MoneyDeposited') total += Number(event.amount);
-      if (event.type === 'MoneyWithdrawn') total -= Number(event.amount);
+      const change = CHANGES[event.type]?.(event) ?? 0;
+      balances[event.stream_id] = (balances[event.stream_id] ?? 0) + change;
+      total += change;
+      document.querySelector(`[data-id="${event.stream_id}"] strong`).textContent = dollars(balances[event.stream_id].toFixed(2));
     }
     rows[i].classList.add('read');
     $('display-total').textContent = dollars(total.toFixed(2));
-    await new Promise(done => setTimeout(done, Math.min(180, 2000 / moves.length)));
+    const sums = events.map(({ stream_id }) => `${nameOf(stream_id)} ${dollars(balances[stream_id].toFixed(2))}`).join(', ');
+    await print($('rebuild-log'), [{ kind: 'ok', text: `Move ${i + 1}: ${describe(events)}. Now ${sums}.` }], ms);
   }
 }
 
@@ -337,7 +363,7 @@ async function act(button, resultId, work) {
   if (busy) return;
   busy = true;
   button.setAttribute('aria-busy', 'true');
-  show(resultId, '');
+  if (resultId) show(resultId, '');
   try {
     await work();
     await new Promise(done => setTimeout(done, 500)); // the second half of a double-click does nothing
@@ -359,7 +385,9 @@ $('move-from').onchange = keepDifferent;
 $('move-form').onsubmit = event => {
   event.preventDefault();
   act(event.submitter ?? $('move-form').querySelector('button'), 'move-result', async () => {
+    $('move-log').replaceChildren();
     const amount = readAmount('move-amount', 0.01);
+    const giver = accounts.find(({ account_id }) => account_id === $('move-from').value);
     const kind = $('move-kind').value;
     const body = { amount };
     if (kind === 'transfer') {
@@ -368,8 +396,16 @@ $('move-form').onsubmit = event => {
     }
     await write(`/commands/accounts/${$('move-from').value}/${kind}`, body);
     await load();
-    show('move-result', `Done. ${describe(moves.at(-1))}. It is now move ${moves.length} in the list.`);
+    show('move-result', `Done. ${describe(moves.at(-1))}.`);
     $('to-crash').hidden = false;
+    const changed = accounts.filter(({ account_id }) => moves.at(-1).some(({ stream_id }) => stream_id === account_id));
+    await print($('move-log'), [
+      kind === 'deposit'
+        ? { kind: 'ok', text: `Checked that ${giver.owner}’s account is open.` }
+        : { kind: 'ok', text: `Checked that ${giver.owner} has enough: ${dollars(giver.balance)}.` },
+      { kind: 'ok', text: `Wrote number ${moves.length} on the paper. The older lines were not touched.` },
+      { kind: 'ok', text: `Added up the paper again: ${changed.map(({ owner, balance }) => `${owner} ${dollars(balance)}`).join(', ')}.` },
+    ], 350);
   });
 };
 
@@ -411,7 +447,11 @@ $('crash').onclick = () => act($('crash'), 'rebuild-result', async () => {
   accounts = null;
   drawAccounts(before.map(account => ({ ...account, balance: null })));
   $('rebuild-title').textContent = 'The bank crashed';
-  $('rebuild-text').textContent = `Every balance is gone. But the list still has all ${moves.length} moves, so the bank can add them up again.`;
+  $('rebuild-text').textContent = 'The program stopped, and its memory was wiped.';
+  $('lost').replaceChildren(...before.map(({ owner, balance }) => make('li', '', make('s', '', `${owner} ${dollars(balance)}`))));
+  $('safe').textContent = `All ${moves.length} moves`;
+  $('after-crash').hidden = false;
+  $('rebuild-log').replaceChildren();
   $('rebuild').hidden = false;
   $('to-rewind').hidden = true;
   goTo('rebuild');
@@ -420,6 +460,7 @@ $('crash').onclick = () => act($('crash'), 'rebuild-result', async () => {
 
 $('rebuild').onclick = () => act($('rebuild'), 'rebuild-result', async () => {
   show('rebuild-result', 'Starting the bank again…', 'wait');
+  $('rebuild-log').replaceChildren();
   onProgress = text => show('rebuild-result', `${text}…`, 'wait');
   let replay;
   try {
@@ -434,39 +475,115 @@ $('rebuild').onclick = () => act($('rebuild'), 'rebuild-result', async () => {
   const same = before.length === accounts.length
     && accounts.every(({ balance }, i) => balance === before[i].balance);
   $('rebuild-title').textContent = 'The bank is back';
-  $('rebuild-text').textContent = `It read all ${moves.length} moves from the first one and added them up.`;
+  $('rebuild-text').textContent = `Nobody told it the balances. It worked them out from the ${moves.length} moves on the paper.`;
+  $('after-crash').hidden = true;
   $('rebuild').hidden = true;
   $('to-rewind').hidden = false;
   goTo('rebuild');
   if (same && replay.validation.is_valid) {
-    show('rebuild-result', `All ${accounts.length} balances are the same as before the crash.`);
+    show('rebuild-result', `Every balance is the same as before the crash: ${accounts.map(({ owner, balance }) => `${owner} ${dollars(balance)}`).join(', ')}.`);
   } else {
     show('rebuild-result', 'The balances are not the same as before the crash.', 'bad');
   }
 });
 
 const TESTS = [
-  ['duplicate', 'Send the same move twice', 'Will the money be counted two times?'],
-  ['double-spend', 'Spend the same money twice', 'Two people try to take it all at the same moment.'],
-  ['missing', 'Rip out a move', 'Will anyone notice the hole in the list?'],
-  ['out-of-order', 'Mix up the order', 'What if the second move comes before the first?'],
-  ['corruption', 'Fake a balance', 'Someone adds $9,999.99 to an account by hand.'],
+  {
+    path: 'duplicate',
+    title: 'Send the same move twice',
+    cause: 'A phone gets no answer, so it sends the same payment again.',
+    rule: 'Every move has its own id. An id that was already counted is skipped.',
+    file: 'projector.py',
+  },
+  {
+    path: 'double-spend',
+    title: 'Spend the same money twice',
+    cause: 'Two people use one account in the same second.',
+    rule: 'Whoever writes must say how long the list was when they looked. If it has grown since then, the bank says no.',
+    file: 'event_store.py',
+  },
+  {
+    path: 'missing',
+    title: 'Rip out a move',
+    cause: 'A broken disk or a cheater removes a line.',
+    rule: 'Each account numbers its moves 1, 2, 3. A missing number means a missing move, so the bank stops instead of showing a wrong balance.',
+    file: 'projector.py',
+  },
+  {
+    path: 'out-of-order',
+    title: 'Mix up the order',
+    cause: 'Messages cross the internet, and a later one arrives first.',
+    rule: 'The numbers must come in order. If they do not, the bank stops instead of guessing.',
+    file: 'projector.py',
+  },
+  {
+    path: 'corruption',
+    title: 'Fake a balance',
+    cause: 'A bug or a thief changes the number itself and adds $9,999.99.',
+    rule: 'All balances together must equal the money put in, minus the money taken out. The list is the truth. A balance is only a sum.',
+    file: 'validator.py',
+  },
 ];
 
-$('tests').append(...TESTS.map(([path, title, question]) => {
-  const button = make('button', '', 'Try it');
+const MARKS = {
+  extra: 'came a second time',
+  moved: 'wrong place',
+  gone: 'ripped out',
+  fake: 'changed by hand',
+  first: 'first person',
+  refused: 'second person, refused',
+};
+
+/* Shows one break: the damaged list, what the bank did line by line, and how it ended. */
+async function tellStory(place, test, answer) {
+  if (!answer.steps.length) {
+    place.replaceChildren(make('p', 'result', `${answer.injected} ${answer.system_response}`));
+    return;
+  }
+  const paper = make('ol', 'strip', ...answer.paper.map(({ number, text, mark }) =>
+    make('li', mark, make('b', '', number ?? '!'), make('span', '', text), make('em', '', MARKS[mark] ?? ''))));
+  const log = make('ol', 'log');
+  const link = make('a', '', 'See this rule in the code');
+  link.href = `https://github.com/sps-exe/rewind-db/blob/main/backend/app/engine/${test.file}`;
+  const ending = make('div', 'ending',
+    make('div', 'lost', make('h4', '', 'Without this check'), make('p', '', answer.without_check)),
+    make('div', 'safe', make('h4', '', answer.recovered ? 'How it ended' : 'This bank failed'), make('p', '', answer.system_response)));
+  const rule = make('p', 'rule', make('b', '', 'The rule that saved it: '), `${test.rule} `, link);
+  ending.hidden = rule.hidden = true;
+  const who = $('lab-account').selectedOptions[0].text;
+  place.replaceChildren(
+    make('div', 'scene',
+      make('div', '', make('h4', '', `What we broke in ${who}’s list`), paper),
+      make('div', '', make('h4', '', 'What the bank did'), log)),
+    ending, rule);
+  place.scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' });
+  await pause(700);
+  await print(log, answer.steps, 800);
+  ending.hidden = rule.hidden = false;
+}
+
+function closeStories() {
+  document.querySelectorAll('.story').forEach(place => place.replaceChildren());
+}
+
+$('tests').append(...TESTS.map(test => {
+  const button = make('button', '', 'Break it');
   button.type = 'button';
-  button.setAttribute('aria-label', `Try it: ${title}`);
-  const result = make('div', 'result');
-  result.id = `test-${path}`;
-  result.setAttribute('role', 'status');
-  button.onclick = () => act(button, result.id, async () => {
-    const answer = await send('POST', `/simulate/${path}`, { account_id: $('lab-account').value });
-    show(result.id, `${answer.injected} ${answer.system_response}`, answer.recovered ? 'good' : 'wait');
+  button.setAttribute('aria-label', `Break it: ${test.title}`);
+  const story = make('div', 'story');
+  story.id = `test-${test.path}`;
+  story.setAttribute('role', 'status');
+  button.onclick = () => act(button, null, async () => {
+    closeStories();
+    try {
+      await tellStory(story, test, await send('POST', `/simulate/${test.path}`, { account_id: $('lab-account').value }));
+    } catch (error) {
+      story.replaceChildren(make('p', 'result', error.message));
+    }
   });
-  return make('li', '', make('div', '', make('h3', '', title), make('p', '', question)), button, result);
+  return make('li', '', make('div', '', make('h3', '', test.title), make('p', '', test.cause)), button, story);
 }));
-$('lab-account').onchange = () => TESTS.forEach(([path]) => show(`test-${path}`, ''));
+$('lab-account').onchange = closeStories;
 
 /* Opening */
 
@@ -474,7 +591,9 @@ async function open() {
   accounts = null;
   before = null;
   $('reset').hidden = $('retry').hidden = $('to-crash').hidden = true;
-  for (const id of ['move-result', 'account-result', ...TESTS.map(([path]) => `test-${path}`)]) show(id, '');
+  for (const id of ['move-result', 'account-result']) show(id, '');
+  $('move-log').replaceChildren();
+  closeStories();
   $('move-form').reset();
   $('account-form').reset();
   $('move-kind').onchange();
