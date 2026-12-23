@@ -74,9 +74,8 @@ They cover wrong amounts, retries, simultaneous writes, a process killed in the 
 - If events are cut cleanly off the end of the list, nothing in the list itself shows they were ever there.
 - A frozen account cannot be unfrozen. Freezing is in the API, not on the page.
 
-## Team
+## Who made it
 
-Built by a team at the Zero-to-One Hackathon, April 2026.
+Owned and maintained by [Shaurya Pratap Singh](https://github.com/sps-exe), who reworked it in December 2026.
 
-- [Shaurya Pratap Singh](https://github.com/sps-exe)
-- Aryan Singh Damara, who designed the original dashboard
+The first version was a team project for the Zero-to-One Hackathon in April 2026. Aryan Singh Damara designed its dashboard.
