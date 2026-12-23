@@ -81,4 +81,5 @@ They cover wrong amounts, retries, simultaneous writes, a process killed in the 
 
 Owned and maintained by [Shaurya Pratap Singh](https://github.com/sps-exe), who reworked it in December 2026.
 
-The first version was a team project for the Zero-to-One Hackathon in April 2026. Aryan Singh Damara designed its dashboard.
+The first version was a team project for the Zero-to-One Hackathon in April 2026.
+
