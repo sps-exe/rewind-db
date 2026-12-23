@@ -1,6 +1,6 @@
 # RewindDB
 
-A bank ledger that never saves a balance. It saves every deposit, withdrawal and transfer, and adds them up. After a crash it reads the list again and gets every balance back.
+A bank ledger that never trusts a saved balance. It saves every deposit, withdrawal and transfer, and adds them up. After a crash it reads the list again and gets every balance back.
 
 **Try it: https://sps-exe.github.io/rewind-db/** (no account needed)
 
@@ -41,7 +41,9 @@ Amounts are exact decimals, never floating point. Sending the same `request_id` 
 
 ### The public page
 
-There is no server behind it. The page downloads [Pyodide](https://pyodide.org) (Python for the browser) and runs the same Python code as `backend/app`. "Crash the bank" really stops that Python program. The page keeps only the event file, and a new Python program rebuilds the balances from it. Reloading the page starts a new bank.
+There is no server behind it. The page downloads [Pyodide](https://pyodide.org) (Python for the browser) and runs the same Python code as `backend/app`. "Crash the bank" really stops that Python program. The page keeps only the event file, and a new Python program rebuilds the balances from it. The file stays in the browser tab, so the moves are still there after a reload. The whole page is one file, so an update can never mix old and new code.
+
+When you run it locally, the crash button only deletes the saved snapshot, and the server keeps running.
 
 ## Run it locally
 

@@ -17,14 +17,11 @@
   <main>
     <div class="intro">
       <h1>The bank that remembers every move</h1>
-      <p>It never saves a balance. It writes down every move and adds them up. So when it crashes, no money is lost.</p>
-      <p class="demo" id="demo-note" hidden><strong>This is a demo.</strong> The people and the money are pretend. The bank is this project’s real Python code, running inside this page. Nothing you do is sent anywhere.</p>
+      <p>It never trusts a saved balance. It writes down every move and adds them up. So when it crashes, no money is lost.</p>
+      <p class="demo" id="demo-note" hidden>Pretend people and money. The bank is this project’s real Python code, running inside this page.</p>
     </div>
 
-    <p class="loading" id="loading" role="status">Opening the bank…</p>
-    <button class="main" type="button" id="retry" hidden>Try again</button>
-
-    <div id="bank" hidden>
+    <div id="bank">
       <nav aria-label="Steps">
         <ol class="steps">
           <li><button type="button" data-step="move"><b>1</b>Move money</button></li>
@@ -36,6 +33,13 @@
 
       <div class="columns">
         <div class="left">
+          <section class="panel" data-panel="open">
+            <h2>Opening the bank</h2>
+            <p>In a moment you can send money, crash the bank and see if it remembers.</p>
+            <p class="result" id="loading" role="status"></p>
+            <button class="main" type="button" id="retry" hidden>Try again</button>
+          </section>
+
           <section class="panel" data-panel="move">
             <h2>Move some money</h2>
             <form id="move-form" novalidate>
@@ -81,7 +85,7 @@
             <button class="main" type="button" id="now">Back to now</button>
           </section>
 
-          <section aria-labelledby="accounts-title">
+          <section class="balances" id="balances" aria-labelledby="accounts-title">
             <h2 id="accounts-title">Balances now</h2>
             <ul class="accounts" id="accounts"></ul>
             <p class="books" id="books"></p>

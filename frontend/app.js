@@ -14,7 +14,8 @@ const serverBank = {
 
 function browserBank() {
   let worker;
-  let disk = null;
+  let starting;
+  let disk = readDisk();
   let nextId = 0;
   const waiting = new Map();
 
@@ -30,26 +31,65 @@ function browserBank() {
     worker.postMessage({ id, ...message });
   });
 
+  /* The list of moves stays in this tab, so a reload does not lose it. */
+  function readDisk() {
+    try {
+      const saved = sessionStorage.getItem('ledger');
+      return saved && Uint8Array.from(atob(saved), letter => letter.charCodeAt(0));
+    } catch {
+      return null;
+    }
+  }
+
+  function saveDisk() {
+    try {
+      sessionStorage.setItem('ledger', btoa(Array.from(disk, byte => String.fromCharCode(byte)).join('')));
+    } catch (error) {
+      console.warn('The moves will not survive a reload.', error);
+    }
+  }
+
+  function launch() {
+    stop();
+    worker = new Worker('worker.js', { type: 'module' });
+    worker.onmessage = ({ data }) => {
+      if (data.progress) return onProgress(data.progress);
+      const { resolve, reject } = waiting.get(data.id);
+      waiting.delete(data.id);
+      if (data.error) return reject(new Error(data.error));
+      if (data.disk) {
+        disk = data.disk;
+        saveDisk();
+      }
+      resolve(data.reply);
+    };
+    worker.onerror = stop;
+    const giveUp = setTimeout(stop, 90000);
+    return post({ start: true, disk }).finally(() => clearTimeout(giveUp));
+  }
+
   return {
     start() {
-      stop();
-      worker = new Worker('worker.js', { type: 'module' });
-      worker.onmessage = ({ data }) => {
-        const { resolve, reject } = waiting.get(data.id);
-        waiting.delete(data.id);
-        if (data.error) return reject(new Error(data.error));
-        if (data.disk) disk = data.disk;
-        resolve(data.reply);
-      };
-      worker.onerror = stop;
-      return post({ start: true, disk });
+      const program = starting ?? launch();
+      starting = null;
+      return program;
     },
-    crash: async () => stop(),
-    wipe() { disk = null; },
+    /* Kills the running Python program. A new, empty one gets ready in the background. */
+    async crash() {
+      starting = launch();
+      starting.catch(() => {});
+    },
+    wipe() {
+      disk = null;
+      try {
+        sessionStorage.removeItem('ledger');
+      } catch { /* storage is blocked, so nothing was saved */ }
+    },
     call: (method, path, body) => post({ method, path, body }),
   };
 }
 
+let onProgress = () => {};
 const bank = inBrowser ? browserBank() : serverBank;
 
 async function send(method, path, body) {
@@ -97,12 +137,14 @@ function show(id, text, kind = 'good') {
 }
 
 function readAmount(id, smallest) {
-  const text = $(id).value.replace(/[$,\s]/g, '');
-  const valid = /^\d+(\.\d{1,2})?$/.test(text) && Number(text) >= smallest && Number(text) <= 1e9;
+  const typed = $(id).value.replace(/[$\s]/g, '');
+  const text = typed.replaceAll(',', '');
+  const isAmount = /^(\d+|\d{1,3}(,\d{3})+)(\.\d{1,2})?$/.test(typed);
+  const valid = isAmount && Number(text) >= smallest && Number(text) <= 1e9;
   $(id).setAttribute('aria-invalid', !valid);
   if (valid) return text;
   $(id).focus();
-  throw new Error('Type an amount like 20 or 12.50.');
+  throw new Error(isAmount && Number(text) > 1e9 ? 'That is too much. The most is $1,000,000,000.' : 'Type an amount like 20 or 12.50.');
 }
 
 /* What the page knows */
@@ -128,9 +170,8 @@ function describe([event]) {
   }
 }
 
-async function load() {
+async function load(beforeDrawing) {
   const replay = await send('GET', '/queries/replay');
-  accounts = Object.values(replay.state.accounts);
   if (replay.metrics.success) {
     const { events } = await send('GET', '/queries/events');
     const groups = new Map();
@@ -140,6 +181,8 @@ async function load() {
     }
     moves = [...groups.values()];
   }
+  await beforeDrawing?.();
+  accounts = Object.values(replay.state.accounts);
   drawAccounts(accounts, replay.validation);
   drawMoves();
   fillPeople();
@@ -151,7 +194,7 @@ async function load() {
 function drawAccounts(list, validation) {
   $('accounts').replaceChildren(...list.map(account => {
     const card = make('li', '',
-      make('span', 'face', account.owner[0].toUpperCase()),
+      make('span', 'face', [...account.owner][0].toUpperCase()),
       make('span', 'who', account.owner),
       make('strong', '', account.balance === null ? '?' : dollars(account.balance)));
     if (account.status === 'frozen') card.append(make('small', '', 'Frozen'));
@@ -172,7 +215,7 @@ function drawAccounts(list, validation) {
 }
 
 function drawMoves() {
-  const printed = $('moves').children.length;
+  const printed = $('moves').querySelectorAll('details').length;
   $('moves').replaceChildren(...moves.map((events, index) => {
     const time = new Date(events[0].occurred_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     const raw = make('pre', '', events.map(event => JSON.stringify(event, null, 2)).join('\n'));
@@ -189,6 +232,25 @@ function drawMoves() {
 /* Rolls the paper back into the machine until only the first moves show. */
 function rollTo(position) {
   [...$('moves').children].forEach((row, i) => row.classList.toggle('later', moves.length - i > position));
+}
+
+/* After a crash: goes through the paper from the first move and adds the money up again. */
+async function addUp() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const rows = [...$('moves').children].reverse();
+  let total = 0;
+  $('machine').classList.remove('off');
+  $('display-text').textContent = 'Adding up';
+  for (const [i, events] of moves.entries()) {
+    for (const event of events) {
+      if (event.type === 'AccountCreated') total += Number(event.initial_balance);
+      if (event.type === 'MoneyDeposited') total += Number(event.amount);
+      if (event.type === 'MoneyWithdrawn') total -= Number(event.amount);
+    }
+    rows[i].classList.add('read');
+    $('display-total').textContent = dollars(total.toFixed(2));
+    await new Promise(done => setTimeout(done, Math.min(180, 2000 / moves.length)));
+  }
 }
 
 function fillPeople() {
@@ -213,7 +275,7 @@ function keepDifferent() {
   }
 }
 
-function goTo(next) {
+function goTo(next, scroll = true) {
   const leavingPast = step === 'rewind' && next !== 'rewind';
   step = next;
   const off = accounts === null;
@@ -226,6 +288,7 @@ function goTo(next) {
   for (const panel of document.querySelectorAll('[data-panel]')) {
     panel.hidden = panel.dataset.panel !== step;
   }
+  $('balances').hidden = step === 'open';
   $('open-account').hidden = $('lab').hidden = off || step === 'rewind';
   $('accounts-title').textContent = 'Balances now';
   if (step === 'rewind') {
@@ -233,9 +296,11 @@ function goTo(next) {
     $('moment').value = moves.length;
     lookAt(moves.length);
   } else if (leavingPast) {
-    looking++;
-    load().catch(broken);
+    const ticket = ++looking;
+    load().catch(error => ticket === looking && broken(error));
   }
+  const panel = document.querySelector(`[data-panel="${step}"]`);
+  if (scroll && panel.getBoundingClientRect().bottom > innerHeight) panel.scrollIntoView({ block: 'center' });
 }
 
 async function lookAt(position) {
@@ -259,8 +324,10 @@ async function lookAt(position) {
 }
 
 function broken(error) {
+  accounts = null;
+  goTo('open');
   show('loading', error.message, 'bad');
-  $('loading').hidden = false;
+  $('retry').hidden = false;
 }
 
 /* Actions */
@@ -273,6 +340,7 @@ async function act(button, resultId, work) {
   show(resultId, '');
   try {
     await work();
+    await new Promise(done => setTimeout(done, 500)); // the second half of a double-click does nothing
   } catch (error) {
     show(resultId, error.message, 'bad');
   } finally {
@@ -323,7 +391,10 @@ $('account-form').onsubmit = event => {
 
 $('to-crash').onclick = () => goTo('crash');
 $('to-rewind').onclick = () => goTo('rewind');
-$('now').onclick = () => lookAt(moves.length);
+$('now').onclick = () => {
+  lookAt(moves.length);
+  $('moment').focus();
+};
 $('moment').oninput = () => lookAt(Number($('moment').value));
 $('earlier').onclick = () => lookAt(Number($('moment').value) - 1);
 $('later').onclick = () => lookAt(Number($('moment').value) + 1);
@@ -333,6 +404,8 @@ document.querySelector('.steps').onclick = event => {
 };
 
 $('crash').onclick = () => act($('crash'), 'rebuild-result', async () => {
+  looking++;
+  onProgress = () => {};
   await bank.crash();
   before = accounts;
   accounts = null;
@@ -346,14 +419,17 @@ $('crash').onclick = () => act($('crash'), 'rebuild-result', async () => {
 });
 
 $('rebuild').onclick = () => act($('rebuild'), 'rebuild-result', async () => {
-  show('rebuild-result', 'Starting the bank and reading the list…', 'wait');
+  show('rebuild-result', 'Starting the bank again…', 'wait');
+  onProgress = text => show('rebuild-result', `${text}…`, 'wait');
   let replay;
   try {
     await bank.start();
-    replay = await load();
-  } catch {
+    show('rebuild-result', 'Adding up every move, from the first one…', 'wait');
+    replay = await load(addUp);
+  } catch (error) {
+    console.error(error);
     accounts = null;
-    throw new Error('The bank could not start. Check your internet and press the button again.');
+    throw new Error('The bank could not start. Your list of moves is safe. Press the button to try again.');
   }
   const same = before.length === accounts.length
     && accounts.every(({ balance }, i) => balance === before[i].balance);
@@ -395,10 +471,21 @@ $('lab-account').onchange = () => TESTS.forEach(([path]) => show(`test-${path}`,
 /* Opening */
 
 async function open() {
-  $('bank').hidden = $('reset').hidden = true;
-  $('retry').hidden = true;
-  $('loading').hidden = false;
-  show('loading', inBrowser ? 'Opening the bank… The first visit takes a few seconds.' : 'Opening the bank…', 'wait');
+  accounts = null;
+  before = null;
+  $('reset').hidden = $('retry').hidden = $('to-crash').hidden = true;
+  for (const id of ['move-result', 'account-result', ...TESTS.map(([path]) => `test-${path}`)]) show(id, '');
+  $('move-form').reset();
+  $('account-form').reset();
+  $('move-kind').onchange();
+  $('display-text').textContent = 'Opening';
+  $('display-total').textContent = '$ . . .';
+  goTo('open', false);
+  onProgress = text => {
+    show('loading', `${text}…`, 'wait');
+    $('moves').prepend(make('li', 'progress new', make('div', '', text)));
+  };
+  onProgress('Turning the machine on');
   try {
     await bank.start();
     let replay = await load();
@@ -406,19 +493,15 @@ async function open() {
       await send('POST', '/simulate/seed');
       replay = await load();
     }
-    before = null;
-    $('to-crash').hidden = true;
-    show('move-result', '');
-    $('loading').hidden = true;
-    $('bank').hidden = false;
     $('reset').hidden = !inBrowser;
-    goTo('move');
+    goTo('move', false);
   } catch (error) {
     console.error(error);
     show('loading', !inBrowser ? 'The bank’s server is not running. Start it, then try again.'
       : navigator.onLine ? 'The bank could not open. Its files did not load, or something in the page broke.'
         : 'You are offline. The bank needs the internet to open.', 'bad');
     $('retry').hidden = false;
+    $('reset').hidden = !inBrowser;
   }
 }
 
@@ -428,6 +511,6 @@ $('reset').onclick = () => {
   if (busy) return;
   bank.wipe();
   $('moves').replaceChildren();
-  open();
+  open().then(() => $('move-kind').focus());
 };
 open();
