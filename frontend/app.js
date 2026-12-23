@@ -158,6 +158,9 @@ function drawAccounts(list, validation) {
     return card;
   }));
   const books = $('books');
+  $('machine').classList.toggle('off', !validation);
+  $('display-total').textContent = validation ? dollars(validation.total_balance) : '$ ? ? ?';
+  $('display-text').textContent = !validation ? 'Crashed' : 'Money in the bank';
   if (!validation) {
     show('books', 'The bank is off, so nobody knows the balances.', 'bad');
   } else if (validation.is_valid) {
@@ -168,18 +171,24 @@ function drawAccounts(list, validation) {
   books.hidden = !list.length;
 }
 
-function drawMoves(upTo = moves.length) {
+function drawMoves() {
+  const printed = $('moves').children.length;
   $('moves').replaceChildren(...moves.map((events, index) => {
     const time = new Date(events[0].occurred_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     const raw = make('pre', '', events.map(event => JSON.stringify(event, null, 2)).join('\n'));
     raw.tabIndex = 0;
-    const row = make('li', index >= upTo ? 'later' : index === upTo - 1 ? 'current' : '',
+    return make('li', printed && index >= printed ? 'new' : '',
       make('details', '', make('summary', '',
         make('span', 'number', String(index + 1)),
         make('span', 'what', describe(events)),
         make('time', '', time)), raw));
-    return row;
   }).reverse());
+  $('moves').scrollTop = 0;
+}
+
+/* Rolls the paper back into the machine until only the first moves show. */
+function rollTo(position) {
+  [...$('moves').children].forEach((row, i) => row.classList.toggle('later', moves.length - i > position));
 }
 
 function fillPeople() {
@@ -236,13 +245,14 @@ async function lookAt(position) {
   $('earlier').disabled = position <= 1;
   $('later').disabled = $('now').disabled = isNow;
   $('moment-text').textContent = `Move ${position} of ${moves.length}: ${describe(moves[position - 1])}`;
-  drawMoves(position);
+  rollTo(position);
   try {
     const until = encodeURIComponent(moves[position - 1][0].occurred_at);
     const past = await send('GET', '/queries/replay' + (isNow ? '' : `?until=${until}`));
     if (ticket !== looking) return;
     $('accounts-title').textContent = isNow ? 'Balances now' : `Balances after move ${position}`;
     drawAccounts(Object.values(past.state.accounts), past.validation);
+    if (!isNow) $('display-text').textContent = `After move ${position}`;
   } catch (error) {
     if (ticket === looking) show('books', error.message, 'bad');
   }
@@ -413,6 +423,7 @@ $('demo-note').hidden = !inBrowser;
 $('reset').onclick = () => {
   if (busy) return;
   bank.wipe();
+  $('moves').replaceChildren();
   open();
 };
 open();
