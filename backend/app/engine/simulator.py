@@ -44,7 +44,7 @@ def _too_short(scenario: str, needed: int) -> FailureResult:
     return FailureResult(
         scenario,
         "Nothing was changed.",
-        f"This account needs at least {needed} events first. Move some money and try again.",
+        f"This account needs at least {needed} moves first. Move some money and try again.",
         False,
     )
 
@@ -58,8 +58,8 @@ def simulate_duplicate(account_id: str) -> FailureResult:
     ok = before == after
     return FailureResult(
         "duplicate_event",
-        "The account's last event was delivered a second time.",
-        f"The bank had already seen that event, so it skipped it. The balance stayed ${after:,.2f}."
+        "The account's last move was delivered a second time.",
+        f"The bank had already seen that move, so it skipped it. The balance stayed ${after:,.2f}."
         if ok
         else f"The balance changed from ${before:,.2f} to ${after:,.2f}.",
         ok,
@@ -81,7 +81,7 @@ def simulate_out_of_order(account_id: str) -> FailureResult:
     refused = _is_refused([own[1], own[0], *own[2:]])
     return FailureResult(
         "out_of_order",
-        "The account's first two events were swapped.",
+        "The account's first two moves were swapped.",
         "The bank saw that the numbers were out of order and refused to go on."
         if refused
         else "The swap was not noticed.",
@@ -96,7 +96,7 @@ def simulate_missing_event(account_id: str) -> FailureResult:
     refused = _is_refused([own[0], *own[2:]])
     return FailureResult(
         "missing_event",
-        "The account's second event was taken out of the list.",
+        "The account's second move was taken out of the list.",
         "The bank saw the gap in the numbers and refused to go on."
         if refused
         else "The gap was not noticed.",
@@ -117,7 +117,7 @@ def simulate_state_corruption(account_id: str) -> FailureResult:
         "state_corruption",
         f"The balance in memory was changed from ${correct:,.2f} to ${account.balance:,.2f}.",
         "The bank noticed that its accounts held more than was ever paid in. "
-        f"Rebuilding from the events gave ${rebuilt:,.2f} again."
+        f"Rebuilding from the moves gave ${rebuilt:,.2f} again."
         if ok
         else "The wrong balance was not noticed.",
         ok,
