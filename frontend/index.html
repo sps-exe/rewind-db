@@ -1,552 +1,122 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RewindDB — Temporal Debugger</title>
-  <meta name="description" content="RewindDB: State is a pure function of events. Deterministic replay, failure recovery, and state validation powered by immutable event logs." />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="style.css" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RewindDB: the bank that remembers every move</title>
+  <meta name="description" content="Move pretend money, crash the bank, bring it back from its list of moves, and look at any moment in the past.">
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body data-engine="server">
+  <header class="top">
+    <span class="brand"><img src="icon.svg" alt="" width="28" height="28">RewindDB</span>
+    <a href="https://github.com/sps-exe/rewind-db">See the code</a>
+  </header>
 
-<div id="toast-container"></div>
-<div class="sidebar-overlay" id="sidebar-overlay"></div>
-
-<!-- ─── COMMAND PALETTE (Cmd+K) ──────────────────────────── -->
-<div class="cmd-bg" id="cmd-palette-bg">
-  <div class="cmd-palette" id="cmd-palette">
-    <div class="cmd-input-row">
-      <span class="material-icons cmd-icon">search</span>
-      <input class="cmd-input" id="cmd-input" type="text" placeholder="Type a command or search…" autocomplete="off" />
-      <span class="cmd-shortcut-badge">Esc</span>
-    </div>
-    <div class="cmd-results" id="cmd-results"></div>
-    <div class="cmd-footer">
-      <div class="cmd-footer-hint"><span class="cmd-key">↑↓</span> navigate</div>
-      <div class="cmd-footer-hint"><span class="cmd-key">↵</span> select</div>
-      <div class="cmd-footer-hint"><span class="cmd-key">Esc</span> close</div>
-    </div>
-  </div>
-</div>
-
-<!-- ─── G-KEY OVERLAY ─────────────────────────────────────── -->
-<div class="g-overlay" id="g-overlay">
-  <span>Go to:</span>
-  <span class="key">D</span>ashboard ·
-  <span class="key">T</span>imeline ·
-  <span class="key">R</span>eplay ·
-  <span class="key">F</span>ailure ·
-  <span class="key">V</span>alidation ·
-  <span class="key">M</span>etrics
-</div>
-
-
-<!-- ─── API MODAL ─────────────────────────────────────────── -->
-<div class="modal-bg" id="api-modal">
-  <div class="modal">
-    <div class="modal-title">⚙ API Connection</div>
-    <div class="modal-desc">
-      Set the backend URL. The backend runs locally on <code>localhost:8001</code>
-      and is exposed via a Serveo tunnel for judge access.
-    </div>
-    <div class="field-label">Backend URL</div>
-    <input type="text" id="api-url-input" placeholder="https://…serveousercontent.com" />
-    <div class="modal-actions">
-      <button class="btn btn-ghost" id="modal-cancel">Cancel</button>
-      <button class="btn btn-primary" id="modal-save">
-        <span class="material-icons">save</span> Save &amp; Reconnect
-      </button>
-    </div>
-  </div>
-</div>
-
-<div class="app-shell">
-
-  <!-- ─── SIDEBAR ─────────────────────────────────────────── -->
-  <nav class="sidebar" id="sidebar">
-    <div class="sidebar-brand">
-      <div class="logo-wrap">
-        <div class="logo-icon">⟳</div>
-        <div class="brand-text">
-          <div class="brand-name">RewindDB</div>
-          <div class="brand-tag">temporal debugger</div>
-        </div>
-      </div>
-      <button class="sidebar-collapse-btn" id="sidebar-collapse-btn" title="Collapse">
-        <span class="material-icons">chevron_left</span>
-      </button>
+  <main>
+    <div class="intro">
+      <h1>The bank that remembers every move</h1>
+      <p>It never saves a balance. It writes down every move and adds them up. So when it crashes, no money is lost.</p>
+      <p class="demo" id="demo-note" hidden><strong>This is a demo.</strong> The people and the money are pretend. The bank is this project’s real Python code, running inside this page. Nothing you do is sent anywhere.</p>
     </div>
 
-    <ul class="nav-list">
-      <li class="nav-item"><a class="nav-link active" data-page="dashboard" id="nav-dashboard"><span class="material-icons">dashboard</span><span class="nav-label">Dashboard</span></a></li>
-      <li class="nav-item"><a class="nav-link" data-page="timeline" id="nav-timeline"><span class="material-icons">history</span><span class="nav-label">Timeline</span></a></li>
-      <li class="nav-item"><a class="nav-link" data-page="replay" id="nav-replay"><span class="material-icons">play_circle</span><span class="nav-label">Replay Engine</span></a></li>
-      <li class="nav-item"><a class="nav-link" data-page="failure" id="nav-failure"><span class="material-icons">biotech</span><span class="nav-label">Failure Lab</span></a></li>
-      <li class="nav-item"><a class="nav-link" data-page="validation" id="nav-validation"><span class="material-icons">fact_check</span><span class="nav-label">Validation</span></a></li>
-      <li class="nav-item"><a class="nav-link" data-page="metrics" id="nav-metrics"><span class="material-icons">query_stats</span><span class="nav-label">Metrics</span></a></li>
-    </ul>
+    <p class="loading" id="loading" role="status">Opening the bank…</p>
 
-    <div class="sidebar-bottom">
-      <div class="sidebar-status">
-        <span class="status-dot connecting" id="backend-status-dot"></span>
-        <span class="status-label" id="backend-status-text">connecting…</span>
-      </div>
-      <button class="api-config-btn" id="btn-config-api" title="Configure API">
-        <span class="material-icons">settings_ethernet</span>
-        <span class="api-url-text" id="api-url-display">localhost:8001</span>
-      </button>
-    </div>
-  </nav>
+    <div id="bank" hidden>
+      <nav aria-label="Steps">
+        <ol class="steps">
+          <li><button type="button" data-step="move"><b>1</b>Move money</button></li>
+          <li><button type="button" data-step="crash"><b>2</b>Crash the bank</button></li>
+          <li><button type="button" data-step="rebuild"><b>3</b>Bring it back</button></li>
+          <li><button type="button" data-step="rewind"><b>4</b>Go back in time</button></li>
+        </ol>
+      </nav>
 
-  <!-- ─── MAIN ─────────────────────────────────────────────── -->
-  <main class="main-content" id="main-content">
+      <div class="columns">
+        <div class="left">
+          <section class="panel" data-panel="move">
+            <h2>Move some money</h2>
+            <form id="move-form" novalidate>
+              <label>What do you want to do?
+                <select id="move-kind">
+                  <option value="transfer">Send money to someone</option>
+                  <option value="deposit">Put money in</option>
+                  <option value="withdraw">Take money out</option>
+                </select>
+              </label>
+              <label><span id="from-label">Who sends it?</span><select id="move-from"></select></label>
+              <label id="to-field">Who gets it?<select id="move-to"></select></label>
+              <label>How much? ($)<input id="move-amount" inputmode="decimal" autocomplete="off" value="50" maxlength="13"></label>
+              <button class="main" type="submit">Move the money</button>
+            </form>
+            <div class="result" id="move-result" role="status"></div>
+            <button class="main" type="button" id="to-crash" hidden>Next: crash the bank</button>
+          </section>
 
-    <div class="offline-banner" id="offline-banner">
-      <span class="material-icons">wifi_off</span>
-      Backend offline — run
-      <code style="background:rgba(255,255,255,0.04);padding:1px 5px;border-radius:3px;margin:0 3px;">./start.sh</code>
-      then&nbsp;<a onclick="checkHealth()">retry</a>
-      &nbsp;·&nbsp;<a onclick="openApiModal()">change URL</a>
-    </div>
+          <section class="panel" data-panel="crash">
+            <h2>Crash the bank</h2>
+            <p>This is like pulling the plug. The bank forgets every balance it worked out. Only its list of moves is left.</p>
+            <button class="main danger" type="button" id="crash">Crash the bank</button>
+          </section>
 
-    <div class="topbar" id="topbar">
-      <button class="hamburger-btn" id="hamburger-btn" aria-label="Menu">
-        <span class="material-icons">menu</span>
-      </button>
-      <div class="topbar-breadcrumb">
-        <span class="breadcrumb-root">RewindDB</span>
-        <span class="breadcrumb-sep">/</span>
-        <span class="breadcrumb-page" id="breadcrumb-page">Dashboard</span>
-      </div>
-      <div class="topbar-actions">
-        <span class="chip chip-sky mono" id="topbar-stream-count">— streams</span>
-        <span class="chip chip-amber mono" id="topbar-event-count">— events</span>
-        <button class="shortcut-btn" id="btn-cmd-palette" title="Open command palette">
-          <span class="material-icons" style="font-size:13px;">terminal</span>
-          <span>⌘K</span>
-        </button>
-        <button class="btn btn-secondary btn-sm" id="btn-seed">
-          <span class="material-icons">add_circle</span> Seed
-        </button>
-        <button class="btn btn-ghost btn-sm" id="btn-refresh" title="Refresh">
-          <span class="material-icons">refresh</span>
-        </button>
-      </div>
-    </div>
+          <section class="panel" data-panel="rebuild">
+            <h2 id="rebuild-title">Bring it back</h2>
+            <p id="rebuild-text"></p>
+            <button class="main" type="button" id="rebuild">Bring the bank back</button>
+            <div class="result" id="rebuild-result" role="status"></div>
+            <button class="main" type="button" id="to-rewind" hidden>Next: go back in time</button>
+          </section>
 
-    <!-- ═══════ DASHBOARD ════════════════════════════════════ -->
-    <div class="page active" id="page-dashboard">
-
-      <div class="hero">
-        <div class="hero-title-row">
-          <div class="hero-title">State is a Pure Function of Events</div>
-          <div class="live-badge" id="live-badge"><div class="live-dot"></div>LIVE</div>
-        </div>
-        <div class="hero-sub">
-          Deterministic replay, failure recovery, and state validation —
-          powered by immutable event logs. No state is stored.
-        </div>
-        <div class="hero-actions">
-          <button class="btn btn-primary" id="hero-seed-btn">
-            <span class="material-icons">dataset</span> Seed Demo Data
-          </button>
-          <button class="btn btn-secondary" id="hero-replay-btn">
-            <span class="material-icons">play_circle</span> Full Replay
-          </button>
-        </div>
-        <svg class="hero-flow" aria-hidden="true" viewBox="0 0 310 80" width="310" height="80" xmlns="http://www.w3.org/2000/svg">
-          <defs>
-            <marker id="arr-a" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
-              <path d="M0,0.5 L5,3 L0,5.5" fill="none" stroke="rgba(245,158,11,0.45)" stroke-width="1.2"/>
-            </marker>
-            <marker id="arr-g" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
-              <path d="M0,0.5 L5,3 L0,5.5" fill="none" stroke="rgba(74,222,128,0.4)" stroke-width="1.2"/>
-            </marker>
-          </defs>
-          <rect x="1" y="20" width="82" height="36" rx="5" fill="rgba(245,158,11,0.05)" stroke="rgba(245,158,11,0.2)" stroke-width="1"/>
-          <text x="42" y="35" text-anchor="middle" fill="#6d5f52" font-size="9" font-family="JetBrains Mono,monospace" letter-spacing="0.04em">EVENTS</text>
-          <text x="42" y="48" text-anchor="middle" fill="#ffb547" font-size="10" font-family="JetBrains Mono,monospace" font-weight="600">log[]</text>
-          <rect x="117" y="20" width="76" height="36" rx="5" fill="rgba(245,158,11,0.08)" stroke="rgba(245,158,11,0.3)" stroke-width="1"/>
-          <text x="155" y="35" text-anchor="middle" fill="#6d5f52" font-size="9" font-family="JetBrains Mono,monospace" letter-spacing="0.04em">FUNCTION</text>
-          <text x="155" y="48" text-anchor="middle" fill="#ffb547" font-size="10" font-family="JetBrains Mono,monospace" font-weight="600">fold(E,S₀)</text>
-          <rect x="231" y="20" width="78" height="36" rx="5" fill="rgba(74,222,128,0.05)" stroke="rgba(74,222,128,0.2)" stroke-width="1"/>
-          <text x="270" y="35" text-anchor="middle" fill="#6d5f52" font-size="9" font-family="JetBrains Mono,monospace" letter-spacing="0.04em">OUTPUT</text>
-          <text x="270" y="48" text-anchor="middle" fill="#4ade80" font-size="10" font-family="JetBrains Mono,monospace" font-weight="600">State(t)</text>
-          <path id="fp1" d="M 84,38 L 115,38" stroke="rgba(245,158,11,0.25)" stroke-width="1.5" fill="none" marker-end="url(#arr-a)"/>
-          <path id="fp2" d="M 194,38 L 229,38" stroke="rgba(74,222,128,0.25)" stroke-width="1.5" fill="none" marker-end="url(#arr-g)"/>
-          <circle r="3.5" fill="#f59e0b" opacity="0.95"><animateMotion dur="1.6s" repeatCount="indefinite" begin="0s"><mpath href="#fp1"/></animateMotion></circle>
-          <circle r="2" fill="#f59e0b" opacity="0.5"><animateMotion dur="1.6s" repeatCount="indefinite" begin="0.5s"><mpath href="#fp1"/></animateMotion></circle>
-          <circle r="3.5" fill="#4ade80" opacity="0.95"><animateMotion dur="1.6s" repeatCount="indefinite" begin="0.1s"><mpath href="#fp2"/></animateMotion></circle>
-          <circle r="2" fill="#4ade80" opacity="0.5"><animateMotion dur="1.6s" repeatCount="indefinite" begin="0.6s"><mpath href="#fp2"/></animateMotion></circle>
-          <text x="155" y="72" text-anchor="middle" fill="rgba(109,95,82,0.5)" font-size="8.5" font-family="JetBrains Mono,monospace">S(t) = fold(E, S₀) · deterministic · immutable</text>
-        </svg>
-      </div>
-
-      <div class="grid-4 mb-20">
-        <div class="stat-card">
-          <div class="stat-header">
-            <span class="stat-label">Total Accounts</span>
-            <span class="stat-icon stat-icon-sky"><span class="material-icons">layers</span></span>
-          </div>
-          <div class="stat-value" id="stat-accounts">—</div>
-          <div class="stat-caption">active streams</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-header">
-            <span class="stat-label">Total Events</span>
-            <span class="stat-icon stat-icon-amber"><span class="material-icons">bolt</span></span>
-          </div>
-          <div class="stat-value" id="stat-events">—</div>
-          <div class="stat-caption">immutable log entries</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-header">
-            <span class="stat-label">Total Balance</span>
-            <span class="stat-icon stat-icon-green"><span class="material-icons">account_balance_wallet</span></span>
-          </div>
-          <div class="stat-value" id="stat-balance">—</div>
-          <div class="stat-caption">across all accounts</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-header">
-            <span class="stat-label">System State</span>
-            <span class="stat-icon stat-icon-status" id="stat-health-icon"><span class="material-icons">verified</span></span>
-          </div>
-          <div class="stat-value" id="stat-health" style="font-size:18px;">—</div>
-          <div class="stat-caption" id="stat-health-sub">checking…</div>
-        </div>
-      </div>
-
-      <div class="row">
-        <div class="col">
-          <div class="card">
-            <div class="card-label">Entity State</div>
-            <div id="accounts-table-wrap">
-              <div class="empty">
-                <span class="material-icons">account_balance</span>
-                <strong>No accounts yet</strong>
-                <p>Create demo accounts to explore event sourcing</p>
-                <button class="btn btn-primary" onclick="seedData()">
-                  <span class="material-icons">dataset</span> Seed Demo Data
-                </button>
-              </div>
+          <section class="panel" data-panel="rewind">
+            <h2>Go back in time</h2>
+            <p>Slide left to see the balances after any earlier move. You are only looking, so nothing changes.</p>
+            <div class="slider">
+              <button type="button" id="earlier" aria-label="One move earlier">&#8592;</button>
+              <input type="range" id="moment" min="1" aria-label="Moment in the list">
+              <button type="button" id="later" aria-label="One move later">&#8594;</button>
             </div>
-          </div>
-        </div>
-        <div class="col">
-          <div class="card">
-            <div class="card-label">Recent Events</div>
-            <div id="dashboard-events" style="max-height:360px;overflow-y:auto;">
-              <div class="empty">
-                <span class="material-icons">timeline</span>
-                <strong>No events yet</strong>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+            <p class="moment" id="moment-text" role="status"></p>
+            <button class="main" type="button" id="now">Back to now</button>
+          </section>
 
-    <!-- ═══════ TIMELINE ═════════════════════════════════════ -->
-    <div class="page" id="page-timeline">
-      <div class="section-header">
-        <div class="section-title">Event Timeline</div>
-        <div class="section-sub">Immutable, ordered log of every state transition</div>
-      </div>
-      <div class="card mb-16">
-        <div class="input-group">
-          <label class="field-label" style="margin:0;">Stream</label>
-          <select id="timeline-stream-select"><option value="">Select account…</option></select>
-          <button class="btn btn-primary" id="btn-load-timeline">
-            <span class="material-icons">search</span> Load Events
-          </button>
+          <section aria-labelledby="accounts-title">
+            <h2 id="accounts-title">Balances now</h2>
+            <ul class="accounts" id="accounts"></ul>
+            <p class="books" id="books"></p>
+            <details id="open-account">
+              <summary>Open a new account</summary>
+              <form id="account-form" novalidate>
+                <label>Name<input id="account-name" autocomplete="off" maxlength="40"></label>
+                <label>Money to start with ($)<input id="account-amount" inputmode="decimal" autocomplete="off" value="100" maxlength="13"></label>
+                <button class="main" type="submit">Open the account</button>
+              </form>
+              <div class="result" id="account-result" role="status"></div>
+            </details>
+          </section>
         </div>
-      </div>
-      <div class="card">
-        <div id="timeline-header" class="mb-12" style="display:none;justify-content:space-between;align-items:center;">
-          <span class="field-label" style="margin:0;" id="timeline-stream-label"></span>
-          <span class="chip chip-default" id="timeline-event-count">— events</span>
-        </div>
-        <div id="filter-pills-wrap" style="display:none;">
-          <div class="filter-pills" id="filter-pills"></div>
-          <div class="filter-result-info" id="filter-result-info"></div>
-        </div>
-        <div id="timeline-events">
-          <div class="empty">
-            <span class="material-icons">timeline</span>
-            <strong>No stream selected</strong>
-            <p>Choose a stream above to view its full event history</p>
-          </div>
-        </div>
-      </div>
-    </div>
 
-    <!-- ═══════ REPLAY ═══════════════════════════════════════ -->
-    <div class="page" id="page-replay">
-      <div class="section-header">
-        <div class="section-title">Replay Engine</div>
-        <div class="section-sub">Reconstruct correct state from the event log — with or without snapshots</div>
+        <section class="book" aria-labelledby="book-title">
+          <h2 id="book-title">Every move, newest first</h2>
+          <p>The bank only ever adds to this list. Press a move to see exactly what was written.</p>
+          <ol id="moves" reversed></ol>
+        </section>
       </div>
-      <div class="row mb-16">
-        <div class="col">
-          <div class="card">
-            <div class="card-label">Replay Mode</div>
-            <div class="input-group mt-12">
-              <select id="replay-mode-select">
-                <option value="full">Full Replay (from event zero)</option>
-                <option value="snapshot">Snapshot-Assisted (delta only)</option>
-              </select>
-              <button class="btn btn-primary" id="btn-run-replay">
-                <span class="material-icons">play_arrow</span> Run Replay
-              </button>
-            </div>
-            <div class="mt-16"><div class="progress-track"><div class="progress-fill" id="replay-progress" style="width:0%"></div></div></div>
-            <div class="mt-8" id="replay-status-msg" style="font-size:12px;color:var(--text-2);font-family:var(--font-data);">Ready</div>
-          </div>
-        </div>
-        <div class="col">
-          <div class="card">
-            <div class="card-label">Replay Metrics</div>
-            <table style="width:100%;margin-top:8px;">
-              <tr><td class="field-label" style="padding:4px 0">Mode</td><td class="mono" style="text-align:right;font-size:12px;color:var(--text-1);" id="rm-mode">—</td></tr>
-              <tr><td class="field-label" style="padding:4px 0">Duration</td><td class="mono text-amber" style="text-align:right;font-size:12px;" id="rm-duration">—</td></tr>
-              <tr><td class="field-label" style="padding:4px 0">Events</td><td class="mono" style="text-align:right;font-size:12px;color:var(--text-1);" id="rm-events">—</td></tr>
-              <tr><td class="field-label" style="padding:4px 0">Streams</td><td class="mono" style="text-align:right;font-size:12px;color:var(--text-1);" id="rm-streams">—</td></tr>
-              <tr><td class="field-label" style="padding:4px 0">Valid</td><td class="mono text-green" style="text-align:right;font-size:12px;" id="rm-valid">—</td></tr>
-            </table>
-          </div>
-        </div>
-      </div>
-      <div class="card">
-        <div class="card-label">Reconstructed State</div>
-        <div class="state-view-toggle mt-12">
-          <button class="state-view-btn active" id="svbtn-cards" onclick="switchStateView('cards')">Account Cards</button>
-          <button class="state-view-btn" id="svbtn-json" onclick="switchStateView('json')">Raw JSON</button>
-        </div>
-        <div class="state-cards-wrap show" id="state-cards"><div style="color:var(--text-3);font-family:var(--font-data);font-size:12px;padding:20px;">Run replay to see account cards…</div></div>
-        <div id="replay-state-out" class="code-block" style="display:none;">Run replay to see reconstructed state…</div>
-      </div>
-    </div>
 
-    <!-- ═══════ FAILURE LAB ══════════════════════════════════ -->
-    <div class="page" id="page-failure">
-      <div class="section-header">
-        <div class="section-title">Failure Simulation Lab</div>
-        <div class="section-sub">Inject chaos — prove the system recovers deterministically every time</div>
-      </div>
-      <div class="card mb-16">
-        <div class="input-group">
-          <label class="field-label" style="margin:0;">Target Account</label>
-          <select id="failure-stream-select"><option value="">Select account…</option></select>
-          <span class="chip chip-default" id="failure-current-balance">—</span>
-        </div>
-      </div>
-      <div class="chaos-grid" id="failure-grid"></div>
-      <div class="sep"></div>
-      <div class="card">
-        <div class="card-label">Recovery Diagnostics</div>
-        <div id="failure-log" style="margin-top:12px;">
-          <div class="empty">
-            <span class="material-icons">health_and_safety</span>
-            <strong>No tests run yet</strong>
-            <p>Inject a failure above to see recovery diagnostics</p>
-          </div>
-        </div>
-      </div>
+      <section class="lab" id="lab" aria-labelledby="lab-title">
+        <h2 id="lab-title">Try to break it</h2>
+        <p>Each test runs on a copy, so your bank stays as it is.</p>
+        <label>Whose account?<select id="lab-account"></select></label>
+        <ul id="tests"></ul>
+      </section>
     </div>
-
-    <!-- ═══════ VALIDATION ═══════════════════════════════════ -->
-    <div class="page" id="page-validation">
-      <div class="section-header">
-        <div class="section-title">State Validation</div>
-        <div class="section-sub">Invariant checks — prove replayed state is mathematically correct</div>
-      </div>
-      <div class="row mb-16">
-        <div class="col">
-          <div class="card">
-            <div class="card-label">Validation Summary</div>
-            <div class="mt-16" id="validation-summary">
-              <div class="empty">
-                <span class="material-icons">fact_check</span>
-                <strong>Not yet validated</strong>
-                <p>Run validation to verify all system invariants</p>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="col">
-          <div class="card">
-            <div class="card-label">Invariant Checks</div>
-            <div id="validation-findings" class="mt-12">
-              <div class="empty"><span class="material-icons">rule</span><strong>No findings yet</strong></div>
-            </div>
-            <div class="mt-16">
-              <button class="btn btn-primary" id="btn-validate">
-                <span class="material-icons">verified</span> Run Validation
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div class="card">
-        <div class="card-label">Account Invariants</div>
-        <div id="validation-accounts" class="mt-12">
-          <div class="empty"><span class="material-icons">account_balance</span><strong>No accounts</strong></div>
-        </div>
-      </div>
-    </div>
-
-    <!-- ═══════ METRICS ══════════════════════════════════════ -->
-    <div class="page" id="page-metrics">
-      <div class="section-header">
-        <div class="section-title">Performance Metrics</div>
-        <div class="section-sub">Compare full vs snapshot-assisted replay throughput</div>
-      </div>
-      <div class="grid-2 mb-16">
-        <div class="stat-card">
-          <div class="stat-header"><span class="stat-label">Full Replay</span><span class="stat-icon stat-icon-amber"><span class="material-icons">timer</span></span></div>
-          <div class="stat-value" id="perf-full-ms">—</div>
-          <div class="stat-caption">ms — all streams</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-header"><span class="stat-label">Snapshot Replay</span><span class="stat-icon stat-icon-sky"><span class="material-icons">flash_on</span></span></div>
-          <div class="stat-value text-sky" id="perf-snap-ms">—</div>
-          <div class="stat-caption">ms — delta only</div>
-        </div>
-      </div>
-      <div class="row">
-        <div class="col">
-          <div class="card">
-            <div class="card-label">Throughput Analysis</div>
-            <!-- SVG Chart (populated by JS after benchmark) -->
-            <div class="chart-wrap" id="svg-chart-wrap" style="display:none;">
-              <svg id="bench-svg" height="140" viewBox="0 0 300 140" preserveAspectRatio="xMidYMid meet">
-                <defs>
-                  <linearGradient id="barGradAmber" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%"  stop-color="#f59e0b" />
-                    <stop offset="100%" stop-color="#d97706" stop-opacity="0.7" />
-                  </linearGradient>
-                  <linearGradient id="barGradSky" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%"  stop-color="#38bdf8" />
-                    <stop offset="100%" stop-color="#0ea5e9" stop-opacity="0.7" />
-                  </linearGradient>
-                </defs>
-              </svg>
-              <div class="chart-tooltip" id="chart-tooltip"></div>
-            </div>
-            <!-- Legacy bars (updated alongside chart) -->
-            <div class="mt-16" id="metric-bars">
-              <div class="mbar-item">
-                <div class="mbar-head"><span class="mbar-label">Full Replay</span><span class="mbar-val" id="bval-full">—</span></div>
-                <div class="mbar-track"><div class="mbar-fill" id="bar-full" style="width:0%"></div></div>
-              </div>
-              <div class="mbar-item">
-                <div class="mbar-head"><span class="mbar-label">Snapshot Replay</span><span class="mbar-val" id="bval-snap">—</span></div>
-                <div class="mbar-track"><div class="mbar-fill teal" id="bar-snap" style="width:0%"></div></div>
-              </div>
-            </div>
-            <div class="mt-16">
-              <button class="btn btn-primary" id="btn-bench">
-                <span class="material-icons">speed</span> Run Benchmarks
-              </button>
-            </div>
-          </div>
-        </div>
-        <div class="col">
-          <div class="card" style="padding:0;">
-            <div class="terminal" style="border:none;border-radius:var(--radius-lg);">
-              <div class="terminal-chrome">
-                <div class="terminal-dots">
-                  <div class="terminal-dot-r"></div>
-                  <div class="terminal-dot-y"></div>
-                  <div class="terminal-dot-g"></div>
-                </div>
-                <div class="terminal-title">RewindDB Benchmark</div>
-                <span class="terminal-ts" id="bench-ts">—</span>
-              </div>
-              <div class="terminal-body" id="bench-body">Click "Run Benchmarks" to compare modes…</div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-
   </main>
-</div>
 
-<!-- ─── LIVE ACTIVITY TICKER ────────────────────────── -->
-<div class="ticker-bar" id="ticker-bar">
-  <span class="ticker-label">Live</span>
-  <div class="ticker-track">
-    <div class="ticker-inner" id="ticker-inner"></div>
-  </div>
-</div>
+  <footer>
+    <span>Made by a student team at the Zero-to-One Hackathon, 2026.</span>
+    <button type="button" id="reset" hidden>Start over with a new bank</button>
+  </footer>
 
-<!-- ─── HELP FAB ────────────────────────────────────── -->
-<button class="help-fab" id="help-fab" title="Help &amp; shortcuts (?)">?</button>
-
-<!-- ─── HELP BACKDROP + DRAWER ─────────────────────── -->
-<div class="help-backdrop" id="help-backdrop"></div>
-<div class="help-drawer" id="help-drawer">
-  <div class="help-header">
-    <div class="help-header-left">
-      <div class="help-icon-wrap"><span class="material-icons">auto_stories</span></div>
-      <div class="help-title">RewindDB Guide</div>
-    </div>
-    <button class="help-close" id="help-close"><span class="material-icons">close</span></button>
-  </div>
-  <div class="help-body">
-    <div class="help-section">
-      <div class="help-section-title">What is RewindDB?</div>
-      <div class="help-card">
-        <div class="help-card-title"><span class="material-icons">auto_awesome</span>The Core Concept</div>
-        <div class="help-card-desc">RewindDB implements <strong>event sourcing</strong>: no mutable state is ever stored. Every state is computed by replaying an immutable event log using <code>fold(events, S₀)</code>. This guarantees deterministic recovery from any failure.</div>
-      </div>
-      <div class="arch-diagram">
-        <div class="arch-node">Events[]</div><div class="arch-arrow">→</div>
-        <div class="arch-node">fold(E,S₀)</div><div class="arch-arrow">→</div>
-        <div class="arch-node green">State(t)</div><div class="arch-arrow">→</div>
-        <div class="arch-node sky">Validated ✓</div>
-      </div>
-    </div>
-    <div class="help-section">
-      <div class="help-section-title">Pages</div>
-      <div class="help-card"><div class="help-card-title"><span class="material-icons">dashboard</span>Dashboard</div><div class="help-card-desc">Live overview of all accounts, balances, event counts, and system health. Recent Events shows the latest events with color-coded dots.</div></div>
-      <div class="help-card"><div class="help-card-title"><span class="material-icons">history</span>Timeline</div><div class="help-card-desc">Full ordered event history for any stream. Click any event card to expand it and see the raw JSON payload. Filter pills let you focus on specific event types.</div></div>
-      <div class="help-card"><div class="help-card-title"><span class="material-icons">play_circle</span>Replay Engine</div><div class="help-card-desc">Reconstruct state in two modes: Full Replay (every event from zero) or Snapshot-Assisted (delta only). Both produce identical validated state.</div></div>
-      <div class="help-card"><div class="help-card-title"><span class="material-icons">biotech</span>Failure Lab</div><div class="help-card-desc">Inject real failures: crash, duplicate events, out-of-order, missing events, memory corruption, concurrent writes. Every test recovers deterministically.</div></div>
-      <div class="help-card"><div class="help-card-title"><span class="material-icons">fact_check</span>Validation</div><div class="help-card-desc">Mathematical invariant checks: balance conservation, no negatives, event sequence integrity, cross-account transfer consistency.</div></div>
-      <div class="help-card"><div class="help-card-title"><span class="material-icons">query_stats</span>Metrics</div><div class="help-card-desc">Animated SVG benchmark comparing full vs snapshot replay. Shows the performance advantage of snapshot-assisted mode with hover tooltips.</div></div>
-    </div>
-    <div class="help-section">
-      <div class="help-section-title">Keyboard Shortcuts</div>
-      <div class="help-shortcut-row"><span class="help-shortcut-action">Command Palette</span><span class="help-shortcut-keys"><span class="help-key">⌘</span><span class="help-key-sep">+</span><span class="help-key">K</span></span></div>
-      <div class="help-shortcut-row"><span class="help-shortcut-action">Navigate to page</span><span class="help-shortcut-keys"><span class="help-key">G</span><span class="help-key-sep">then</span><span class="help-key">D/T/R/F/V/M</span></span></div>
-      <div class="help-shortcut-row"><span class="help-shortcut-action">Refresh</span><span class="help-shortcut-keys"><span class="help-key">R</span></span></div>
-      <div class="help-shortcut-row"><span class="help-shortcut-action">Seed Data</span><span class="help-shortcut-keys"><span class="help-key">S</span></span></div>
-      <div class="help-shortcut-row"><span class="help-shortcut-action">Open this Help</span><span class="help-shortcut-keys"><span class="help-key">?</span></span></div>
-      <div class="help-shortcut-row"><span class="help-shortcut-action">Close any modal</span><span class="help-shortcut-keys"><span class="help-key">Esc</span></span></div>
-    </div>
-    <div class="help-section">
-      <div class="help-section-title">Getting Started</div>
-      <div class="help-card"><div class="help-card-title"><span class="material-icons">looks_one</span>Seed Demo Data</div><div class="help-card-desc">Click “Seed Demo Data” on the dashboard or press S to create 3 accounts with transaction histories.</div></div>
-      <div class="help-card"><div class="help-card-title"><span class="material-icons">looks_two</span>Explore Events</div><div class="help-card-desc">Go to Timeline, select an account, click “Load Events”. Click any event to see its full JSON payload.</div></div>
-      <div class="help-card"><div class="help-card-title"><span class="material-icons">looks_3</span>Replay &amp; Validate</div><div class="help-card-desc">Run a Replay to see state cards reconstructed from events. Then run Validation to confirm all invariants pass.</div></div>
-      <div class="help-card"><div class="help-card-title"><span class="material-icons">looks_4</span>Inject Failures</div><div class="help-card-desc">Go to Failure Lab, select an account, and inject any chaos scenario. Every test will recover — proving deterministic guarantees.</div></div>
-    </div>
-  </div>
-</div>
-
-<!-- ─── ONBOARDING TOAST ─────────────────────────── -->
-<div class="onboard-toast" id="onboard-toast">
-  <div class="onboard-step" id="onboard-step">1</div>
-  <div class="onboard-text" id="onboard-text">Welcome! Start by seeding demo data.</div>
-  <button class="onboard-action" id="onboard-action">Seed now →</button>
-  <button class="onboard-dismiss" id="onboard-dismiss">✕</button>
-</div>
-
-<script src="app.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>

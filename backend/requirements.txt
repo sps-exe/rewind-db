@@ -1,8 +1,6 @@
-fastapi==0.111.0
-uvicorn[standard]==0.29.0
-pydantic==2.7.1
-esdbclient==1.1.1
-pytest==8.2.0
-pytest-asyncio==0.23.7
-httpx==0.27.0
-python-dotenv==1.0.1
+fastapi==0.136.1
+uvicorn==0.49.0
+pydantic==2.12.5
+esdbclient==1.1.7
+pytest==9.0.3
+httpx==0.28.1

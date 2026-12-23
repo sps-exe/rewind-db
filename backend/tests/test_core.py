@@ -1,26 +1,12 @@
 """
-Core test suite for RewindDB.
-
-Tests are entirely in-memory — no EventStoreDB required for unit tests.
-We feed events directly into the ProjectorSession.
-
-Test categories:
-  1. Determinism — same events, same state, always
-  2. Idempotency — duplicate events silently skipped
-  3. Ordering — out-of-order events raise OrderingViolation
-  4. Invariants — insufficient funds, frozen accounts
-  5. Snapshot — save/load round-trip produces identical state
-  6. Validation — ValidationLayer catches corrupted state
+The projector, snapshots and checks, tested on events in memory.
 """
 
 from __future__ import annotations
 
-import json
-import tempfile
-import time
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
+from decimal import Decimal
 
 import pytest
 
@@ -32,15 +18,16 @@ from app.domain.events import (
     TransferInitiated,
     TransferReceived,
 )
-from app.domain.models import AccountStatus, LedgerState
-from app.engine.projector import (
+from app.engine import snapshot
+from app.engine.errors import (
     AccountAlreadyFrozen,
     AccountNotFound,
     InsufficientFunds,
     OrderingViolation,
-    ProjectorSession,
+    TransferMismatch,
 )
-from app.engine.validator import Severity, validate_ledger
+from app.engine.projector import ProjectorSession
+from app.engine.validator import validate_ledger
 
 
 # ─────────────────────────────────────────────────────────────
@@ -50,20 +37,30 @@ from app.engine.validator import Severity, validate_ledger
 AID = "account-test-abc"
 
 
-def _created(version=0, balance=1000.0, owner="Alice") -> AccountCreated:
-    return AccountCreated(stream_id=AID, version=version, owner=owner, initial_balance=balance)
+def _event(cls, version, stream_id=AID, **fields):
+    return cls(
+        event_id=str(uuid.uuid4()),
+        stream_id=stream_id,
+        version=version,
+        occurred_at=datetime.now(timezone.utc),
+        **fields,
+    )
+
+
+def _created(version=0, balance=1000.0, owner="Alice", stream_id=AID) -> AccountCreated:
+    return _event(AccountCreated, version, stream_id, owner=owner, initial_balance=balance)
 
 
 def _deposit(version, amount) -> MoneyDeposited:
-    return MoneyDeposited(stream_id=AID, version=version, amount=amount)
+    return _event(MoneyDeposited, version, amount=amount)
 
 
 def _withdraw(version, amount) -> MoneyWithdrawn:
-    return MoneyWithdrawn(stream_id=AID, version=version, amount=amount)
+    return _event(MoneyWithdrawn, version, amount=amount)
 
 
 def _freeze(version) -> AccountFrozen:
-    return AccountFrozen(stream_id=AID, version=version, reason="test")
+    return _event(AccountFrozen, version, reason="test")
 
 
 def fresh_session(*events) -> ProjectorSession:
@@ -96,13 +93,12 @@ class TestDeterminism:
         assert a1.version == a2.version == 2
         assert a1.event_count == a2.event_count == 3
 
-    def test_order_matters_for_final_state(self):
-        """Different orderings of non-commutative events yield different states — prove this."""
-        # Withdraw before deposit succeeds when balance is initially zero only if order is diff
-        # Proof: deposit then withdraw vs withraw then deposit (if allowed) differ
-        events_v1 = [_created(0, 0.0), _deposit(1, 300.0), _withdraw(2, 100.0)]
-        s = fresh_session(*events_v1)
+    def test_order_matters(self):
+        """The same movements in another order can be impossible."""
+        s = fresh_session(_created(0, 0.0), _deposit(1, 300.0), _withdraw(2, 100.0))
         assert s.ledger.accounts[AID].balance == 200.0
+        with pytest.raises(InsufficientFunds):
+            fresh_session(_created(0, 0.0), _withdraw(1, 100.0), _deposit(2, 300.0))
 
     def test_repeated_replay_is_idempotent_across_sessions(self):
         """Replay N times — always same result."""
@@ -205,35 +201,17 @@ class TestInvariants:
 # ─────────────────────────────────────────────────────────────
 
 class TestSnapshot:
-    def test_snapshot_roundtrip(self, tmp_path, monkeypatch):
-        """Save a snapshot, reload it, verify state is identical."""
-        import app.engine.snapshot as snap_mod
-        monkeypatch.setattr(snap_mod, "SNAPSHOT_DIR", tmp_path)
+    @pytest.fixture(autouse=True)
+    def folder(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(snapshot, "SNAPSHOT_DIR", tmp_path)
 
-        # Build state
-        events = [_created(0, 500.0), _deposit(1, 200.0), _withdraw(2, 50.0)]
-        session = ProjectorSession()
-        for ev in events:
-            session.apply(ev)
-        ledger = session.ledger
-        checkpoint = {AID: 2}
+    def test_snapshot_roundtrip(self):
+        ledger = fresh_session(_created(0, 500.0), _deposit(1, 200.1), _withdraw(2, 50.0)).ledger
+        snapshot.save_snapshot(ledger)
+        assert snapshot.load_snapshot() == ledger
 
-        # Save
-        snap_mod.save_snapshot(ledger, checkpoint)
-
-        # Load
-        result = snap_mod.load_snapshot()
-        assert result is not None
-        loaded_ledger, loaded_checkpoint = result
-
-        assert loaded_ledger.accounts[AID].balance == 650.0
-        assert loaded_checkpoint[AID] == 2
-        assert loaded_ledger.replay_source == "snapshot"
-
-    def test_no_snapshot_returns_none(self, tmp_path, monkeypatch):
-        import app.engine.snapshot as snap_mod
-        monkeypatch.setattr(snap_mod, "SNAPSHOT_DIR", tmp_path)
-        assert snap_mod.load_snapshot() is None
+    def test_no_snapshot_returns_none(self):
+        assert snapshot.load_snapshot() is None
 
 
 # ─────────────────────────────────────────────────────────────
@@ -245,74 +223,46 @@ class TestValidation:
         session = fresh_session(_created(0, 1000.0), _deposit(1, 500.0))
         report = validate_ledger(session.ledger)
         assert report.is_valid
-        assert len([f for f in report.findings if f.severity.value == "error"]) == 0
 
     def test_negative_balance_detected(self):
         """Manually corrupt state and check validator catches it."""
         session = fresh_session(_created(0, 100.0))
-        session.ledger.accounts[AID].balance = -500.0  # manual corruption
+        session.ledger.accounts[AID].balance = Decimal(-500)
 
         report = validate_ledger(session.ledger)
         assert not report.is_valid
-        errors = [f for f in report.findings if f.severity.value == "error"]
-        assert any("negative" in f.message for f in errors)
+        assert "no_negative_balance" in [f.rule for f in report.findings]
 
     def test_total_balance_computed(self):
-        events1 = [_created(0, 300.0)]
-        events2 = [
-            AccountCreated(stream_id="account-b", version=0, owner="Bob", initial_balance=200.0)
-        ]
-        session = ProjectorSession()
-        for ev in events1:
-            session.apply(ev)
-        for ev in events2:
-            session.apply(ev)
-
+        session = fresh_session(
+            _created(0, 300.0), _created(0, 200.0, "Bob", stream_id="account-b")
+        )
         report = validate_ledger(session.ledger)
         assert report.total_balance == 500.0
 
+    def test_wrong_but_positive_balance_detected(self):
+        session = fresh_session(_created(0, 100.0))
+        session.ledger.accounts[AID].balance += 50
+        report = validate_ledger(session.ledger)
+        assert [f.rule for f in report.findings] == ["money_conserved"]
 
-# ─────────────────────────────────────────────────────────────
-# 7. Performance: snapshot vs full replay timing
-# ─────────────────────────────────────────────────────────────
+    def test_half_a_transfer_detected(self):
+        half = _event(
+            TransferInitiated, 1, amount=40, target_account_id="account-b", correlation_id="t1"
+        )
+        report = validate_ledger(fresh_session(_created(0, 100.0), half).ledger)
+        assert [f.rule for f in report.findings] == ["transfers_complete"]
 
-class TestPerformance:
-    def test_snapshot_replay_faster_than_full(self, tmp_path, monkeypatch):
-        """
-        Build a ledger with many events, time full vs snapshot replay.
-        Snapshot should be at least 10x faster.
-        """
-        import app.engine.snapshot as snap_mod
-        monkeypatch.setattr(snap_mod, "SNAPSHOT_DIR", tmp_path)
-
-        N = 500
-        events = [_created(0, 0.0)] + [_deposit(i + 1, 1.0) for i in range(N)]
-
-        # Full replay timing
-        t0 = time.perf_counter()
-        for _ in range(3):
-            session = ProjectorSession()
-            for ev in events:
-                session.apply(ev)
-        full_time = (time.perf_counter() - t0) / 3
-
-        # Save snapshot
-        snap_mod.save_snapshot(session.ledger, {AID: N})
-
-        # Snapshot replay timing (0 delta events — pure deserialization)
-        t1 = time.perf_counter()
-        for _ in range(3):
-            snap_mod.load_snapshot()
-        snap_time = (time.perf_counter() - t1) / 3
-
-        # Snapshot should be significantly faster than full replay for 500 events
-        print(f"\nFull replay ({N} events): {full_time*1000:.2f}ms")
-        print(f"Snapshot load (0 delta): {snap_time*1000:.2f}ms")
-        assert snap_time < full_time, "Snapshot should be faster than full replay"
+    def test_received_money_must_have_been_sent(self):
+        invented = _event(
+            TransferReceived, 1, amount=40, source_account_id="account-b", correlation_id="t1"
+        )
+        with pytest.raises(TransferMismatch):
+            fresh_session(_created(0, 100.0), invented)
 
 
 # ─────────────────────────────────────────────────────────────
-# 8. Concurrency
+# 7. Concurrency
 # ─────────────────────────────────────────────────────────────
 
 class TestConcurrency:
@@ -348,12 +298,12 @@ class TestConcurrency:
         """
         If two concurrent writers try to put different events at the same
         version slot, the projector must reject the second one with
-        an OrderingViolation (simulating what EventStoreDB would enforce at the DB layer).
+        an OrderingViolation.
         """
         # Writer A: deposit 100 at version 1
-        ev_a = MoneyDeposited(stream_id=AID, version=1, amount=100.0)
+        ev_a = _deposit(1, 100.0)
         # Writer B: deposit 200 at version 1 (same slot — conflict)
-        ev_b = MoneyDeposited(stream_id=AID, version=1, amount=200.0)
+        ev_b = _deposit(1, 200.0)
 
         session = ProjectorSession()
         session.apply(_created(0, 500.0))
@@ -364,4 +314,3 @@ class TestConcurrency:
 
         # Balance reflects only the winner
         assert session.ledger.accounts[AID].balance == 600.0
-

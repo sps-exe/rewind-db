@@ -1,227 +1,77 @@
 """
-Failure Simulation API — judge-facing chaos endpoints.
+Failure lab API.
 
-POST /simulate/crash         → wipe in-memory snapshot (forces next replay)
-POST /simulate/duplicate     → inject duplicate event, show idempotency
-POST /simulate/out-of-order  → swap events, show ordering violation
-POST /simulate/missing        → skip event, show gap detection
-POST /simulate/corruption    → corrupt state in memory, prove replay restores
-POST /simulate/seed          → seed demo data (multiple accounts + transfers)
-DELETE /simulate/reset       → clear all snapshots + nuke demo streams
+POST /simulate/seed          add three sample accounts
+POST /simulate/crash         throw away the saved snapshot, so only the events are left
+POST /simulate/duplicate     deliver an event twice
+POST /simulate/out-of-order  swap two events
+POST /simulate/missing       leave an event out
+POST /simulate/corruption    change a balance in memory
+POST /simulate/double-spend  two withdrawals of the same money
+
+Everything except /seed and /crash works on a copy.
 """
 
 from __future__ import annotations
 
-import uuid
-from typing import Optional
-
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 from pydantic import BaseModel
 
-from app.engine import event_store as es
-from app.engine.simulator import (
-    simulate_duplicate,
-    simulate_missing_event,
-    simulate_out_of_order,
-    simulate_state_corruption,
-    simulate_concurrent_writes,
-)
+from app.engine import ledger, simulator
 from app.engine.snapshot import delete_snapshot
 
-router = APIRouter(prefix="/simulate", tags=["Failure Simulation"])
+router = APIRouter(prefix="/simulate", tags=["Failure lab"])
 
 
-class DuplicateRequest(BaseModel):
-    account_id: str
-    amount: float = 100.0
-
-
-class OrderingRequest(BaseModel):
+class AccountRequest(BaseModel):
     account_id: str
 
 
-class ConcurrentRequest(BaseModel):
-    account_id: str
-    num_writers: int = 5
+@router.post("/seed", status_code=201)
+def seed_demo():
+    alice, bob, carol = (
+        ledger.create_account(owner, amount).stream_id
+        for owner, amount in (("Alice", 1000), ("Bob", 500), ("Carol", 250))
+    )
+    ledger.deposit(alice, 200)
+    ledger.transfer(alice, bob, 150)
+    ledger.withdraw(bob, 80)
+    ledger.transfer(bob, carol, 45)
+    ledger.deposit(carol, 60)
+    return {"seeded_accounts": [alice, bob, carol]}
 
-
-class SeedRequest(BaseModel):
-    num_accounts: int = 3
-    transactions_per_account: int = 4
-
-
-# ─────────────────────────────────────────────────────────────
-# Crash simulation
-# ─────────────────────────────────────────────────────────────
 
 @router.post("/crash")
 def simulate_crash():
-    """
-    Delete the in-memory snapshot so the next /replay starts from zero.
-    Simulates a server crash + restart.
-    """
     delete_snapshot()
     return {
         "scenario": "crash",
-        "injected": "In-memory snapshot deleted",
-        "system_response": "Next replay will perform full event log reconstruction",
+        "injected": "The saved copy of the balances was deleted.",
+        "system_response": "Only the list of events is left. The next replay reads all of it.",
         "recovered": True,
     }
 
 
-# ─────────────────────────────────────────────────────────────
-# Duplicate injection
-# ─────────────────────────────────────────────────────────────
-
 @router.post("/duplicate")
-def simulate_dup(body: DuplicateRequest):
-    stream_id = _full_stream_id(body.account_id)
-    result = simulate_duplicate(stream_id, body.amount)
-    return result.to_dict()
+def duplicate(body: AccountRequest):
+    return simulator.simulate_duplicate(body.account_id).to_dict()
 
-
-# ─────────────────────────────────────────────────────────────
-# Out-of-order
-# ─────────────────────────────────────────────────────────────
 
 @router.post("/out-of-order")
-def simulate_oor(body: OrderingRequest):
-    stream_id = _full_stream_id(body.account_id)
-    result = simulate_out_of_order(stream_id)
-    return result.to_dict()
+def out_of_order(body: AccountRequest):
+    return simulator.simulate_out_of_order(body.account_id).to_dict()
 
-
-# ─────────────────────────────────────────────────────────────
-# Missing event
-# ─────────────────────────────────────────────────────────────
 
 @router.post("/missing")
-def simulate_missing(body: OrderingRequest):
-    stream_id = _full_stream_id(body.account_id)
-    result = simulate_missing_event(stream_id)
-    return result.to_dict()
+def missing(body: AccountRequest):
+    return simulator.simulate_missing_event(body.account_id).to_dict()
 
-
-# ─────────────────────────────────────────────────────────────
-# State corruption
-# ─────────────────────────────────────────────────────────────
 
 @router.post("/corruption")
-def simulate_corrupt(body: OrderingRequest):
-    stream_id = _full_stream_id(body.account_id)
-    result = simulate_state_corruption(stream_id)
-    return result.to_dict()
+def corruption(body: AccountRequest):
+    return simulator.simulate_state_corruption(body.account_id).to_dict()
 
 
-# ─────────────────────────────────────────────────────────────
-# Seed demo data
-# ─────────────────────────────────────────────────────────────
-
-@router.post("/seed")
-def seed_demo(body: SeedRequest):
-    """
-    Create demo accounts and run transactions to populate the event log.
-    Perfect for quick judge demonstrations.
-    """
-    from app.domain.events import (
-        AccountCreated,
-        MoneyDeposited,
-        MoneyWithdrawn,
-        TransferInitiated,
-        TransferReceived,
-    )
-
-    created_accounts = []
-
-    # Create accounts
-    account_ids = []
-    owners = ["Alice", "Bob", "Carol", "Dave", "Eve"]
-    for i in range(body.num_accounts):
-        aid = f"account-demo-{str(uuid.uuid4())[:6]}"
-        owner = owners[i % len(owners)]
-        ev = AccountCreated(
-            stream_id=aid, version=0, owner=owner, initial_balance=1000.0
-        )
-        try:
-            es.append_event(ev)
-            account_ids.append(aid)
-            created_accounts.append({"account_id": aid, "owner": owner})
-        except Exception as exc:
-            # Stream already exists — skip
-            pass
-
-    # Deposits + withdrawals
-    for aid in account_ids:
-        for i in range(1, body.transactions_per_account + 1):
-            ev = MoneyDeposited(
-                stream_id=aid,
-                version=i,
-                amount=float(100 * i),
-            )
-            try:
-                es.append_event(ev)
-            except Exception:
-                pass
-
-    # Cross-account transfer (first → second)
-    if len(account_ids) >= 2:
-        src, tgt = account_ids[0], account_ids[1]
-        src_ver = body.transactions_per_account + 1
-        tgt_ver = body.transactions_per_account + 1
-        corr = str(uuid.uuid4())
-
-        try:
-            es.append_event(TransferInitiated(
-                stream_id=src, version=src_ver, amount=250.0,
-                target_account_id=tgt, correlation_id=corr,
-            ))
-            es.append_event(TransferReceived(
-                stream_id=tgt, version=tgt_ver, amount=250.0,
-                source_account_id=src, correlation_id=corr,
-            ))
-        except Exception:
-            pass
-
-    return {
-        "seeded_accounts": created_accounts,
-        "transactions_per_account": body.transactions_per_account,
-    }
-
-
-# ─────────────────────────────────────────────────────────────
-# Reset
-# ─────────────────────────────────────────────────────────────
-
-# ─────────────────────────────────────────────────────────────
-# Concurrent writes
-# ─────────────────────────────────────────────────────────────
-
-@router.post("/concurrent")
-def simulate_concurrent(body: ConcurrentRequest):
-    """
-    Fire `num_writers` threads simultaneously, all trying to write version N
-    to the same stream. EventStoreDB's optimistic concurrency ensures exactly
-    one succeeds — the rest get WrongExpectedVersion.
-
-    Proves: no distributed lock needed, the event store is the arbiter.
-    """
-    stream_id = _full_stream_id(body.account_id)
-    result = simulate_concurrent_writes(stream_id, body.num_writers)
-    return result.to_dict()
-
-
-# ─────────────────────────────────────────────────────────────
-# Reset
-# ─────────────────────────────────────────────────────────────
-
-@router.delete("/reset")
-def reset():
-    """Delete snapshot. (EventStoreDB streams are append-only — cannot delete in demo mode.)"""
-    delete_snapshot()
-    return {"message": "Snapshot cleared. EventStoreDB streams are immutable by design."}
-
-
-def _full_stream_id(account_id: str) -> str:
-    if account_id.startswith("account-"):
-        return account_id
-    return f"account-{account_id}"
+@router.post("/double-spend")
+def double_spend(body: AccountRequest):
+    return simulator.simulate_double_spend(body.account_id).to_dict()

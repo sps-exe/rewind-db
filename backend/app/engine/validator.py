@@ -1,130 +1,69 @@
 """
-State Validation Layer
+Checks that rebuilt balances make sense. Reads only, and reports problems
+instead of raising so the API can show them.
 
-After a replay the validator runs a series of invariant checks against
-the reconstructed LedgerState. This is *proof* that the event log is
-self-consistent.
-
-Invariants checked:
-  1. No negative balances
-  2. No orphaned transfer-received events (source account must exist)
-  3. All frozen accounts have a matching AccountFrozen event on record
-     (light check — full version would re-read the stream)
-  4. Total ledger balance is non-negative
-  5. Version monotonicity per account (version ≥ event_count - 1)
-
-Design note:
-  Validation is *read-only* — it never mutates state.
-  Failed invariants are returned as structured findings, not exceptions,
-  so the API can report them without crashing.
+  1. The replay itself finished without an error
+  2. No balance is below zero
+  3. All balances together equal opening balances + deposits - withdrawals
+  4. Every transfer that was sent has been received
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from enum import Enum
+from dataclasses import asdict, dataclass
+from decimal import Decimal
 
 from app.domain.models import LedgerState
-
-
-class Severity(str, Enum):
-    OK = "ok"
-    WARNING = "warning"
-    ERROR = "error"
 
 
 @dataclass
 class ValidationFinding:
     rule: str
-    severity: Severity
     message: str
     account_id: str | None = None
-
-    def to_dict(self) -> dict:
-        return {
-            "rule": self.rule,
-            "severity": self.severity.value,
-            "message": self.message,
-            "account_id": self.account_id,
-        }
 
 
 @dataclass
 class ValidationReport:
     findings: list[ValidationFinding]
-    is_valid: bool
-    total_balance: float
+    total_balance: Decimal
+    net_deposits: Decimal
+
+    @property
+    def is_valid(self) -> bool:
+        return not self.findings
 
     def to_dict(self) -> dict:
         return {
             "is_valid": self.is_valid,
-            "total_balance": round(self.total_balance, 2),
-            "finding_count": len(self.findings),
-            "findings": [f.to_dict() for f in self.findings],
+            "total_balance": f"{self.total_balance:.2f}",
+            "net_deposits": f"{self.net_deposits:.2f}",
+            "findings": [asdict(f) for f in self.findings],
         }
 
 
-# ─────────────────────────────────────────────────────────────
-# Runner
-# ─────────────────────────────────────────────────────────────
-
-def validate_ledger(ledger: LedgerState) -> ValidationReport:
-    findings: list[ValidationFinding] = []
+def validate_ledger(ledger: LedgerState, replay_errors: list[str] = ()) -> ValidationReport:
+    findings = [ValidationFinding("replay_completed", error) for error in replay_errors]
 
     for account in ledger.accounts.values():
-        aid = account.account_id
-
-        # Rule 1: No negative balance
         if account.balance < 0:
             findings.append(ValidationFinding(
-                rule="no_negative_balance",
-                severity=Severity.ERROR,
-                message=f"Balance is {account.balance:.2f} — negative balances violate ledger invariant.",
-                account_id=aid,
+                "no_negative_balance",
+                f"{account.owner}'s balance is negative: ${account.balance:.2f}.",
+                account.account_id,
             ))
 
-        # Rule 2: Version sanity (version should match last applied event)
-        if account.version < 0 and account.event_count > 0:
-            findings.append(ValidationFinding(
-                rule="version_monotonicity",
-                severity=Severity.WARNING,
-                message=f"version={account.version} but event_count={account.event_count}",
-                account_id=aid,
-            ))
-
-        # Rule 3: Event count minimum
-        if account.event_count == 0:
-            findings.append(ValidationFinding(
-                rule="minimum_events",
-                severity=Severity.ERROR,
-                message="Account exists in state with 0 events applied — impossible without AccountCreated.",
-                account_id=aid,
-            ))
-
-    # Rule 4: Total balance is non-negative
-    total = sum(a.balance for a in ledger.accounts.values())
-    if total < 0:
+    for amount in ledger.open_transfers.values():
         findings.append(ValidationFinding(
-            rule="total_ledger_non_negative",
-            severity=Severity.ERROR,
-            message=f"Total ledger balance is {total:.2f} — systemically insolvent.",
+            "transfers_complete", f"A transfer of ${amount:.2f} was sent but never received."
         ))
 
-    # Rule 5: Frozen accounts should have been active before
-    # (we can only check this trivially — true audit needs stream re-read)
-    for account in ledger.accounts.values():
-        from app.domain.models import AccountStatus
-        if account.status == AccountStatus.FROZEN and account.event_count < 2:
-            findings.append(ValidationFinding(
-                rule="frozen_has_history",
-                severity=Severity.WARNING,
-                message="Account is frozen but has fewer than 2 events — suspicious.",
-                account_id=account.account_id,
-            ))
+    total = sum((a.balance for a in ledger.accounts.values()), Decimal(0))
+    in_transit = sum(ledger.open_transfers.values(), Decimal(0))
+    if total + in_transit != ledger.net_deposits:
+        findings.append(ValidationFinding(
+            "money_conserved",
+            f"Accounts hold ${total:.2f}, but ${ledger.net_deposits:.2f} was paid in.",
+        ))
 
-    has_errors = any(f.severity == Severity.ERROR for f in findings)
-    return ValidationReport(
-        findings=findings,
-        is_valid=not has_errors,
-        total_balance=total if ledger.accounts else 0.0,
-    )
+    return ValidationReport(findings, total, ledger.net_deposits)
