@@ -331,8 +331,30 @@ def test_failure_lab_passes_and_changes_nothing(bank):
         for name in ("duplicate", "out-of-order", "missing", "corruption", "double-spend"):
             result = bank.post(f"/simulate/{name}", json={"account_id": account}).json()
             assert result["recovered"], result
+            assert result["paper"] and result["steps"] and result["without_check"], result
     assert bank.get("/queries/events").json() == before
     assert bank.post("/simulate/duplicate", json={"account_id": "ghost"}).status_code == 404
+
+
+def test_failure_lab_tells_what_really_happened(bank):
+    alice = bank.post("/simulate/seed").json()["seeded_accounts"][0]
+
+    def story(name):
+        result = bank.post(f"/simulate/{name}", json={"account_id": alice}).json()
+        return [step["kind"] for step in result["steps"]], result
+
+    kinds, twice = story("duplicate")
+    assert kinds == ["ok", "ok", "ok", "skip"]
+    assert "$900.00 instead of $1,050.00" in twice["without_check"]
+
+    kinds, missing = story("missing")
+    assert kinds == ["ok", "stop"]
+    assert "Number 2 should come next, but this is number 3" in missing["steps"][1]["text"]
+    assert "$850.00 instead of $1,050.00" in missing["without_check"]
+
+    assert story("out-of-order")[0] == ["stop"]
+    assert story("double-spend")[0] == ["note", "ok", "stop", "note"]
+    assert story("corruption")[0] == ["note", "note", "stop", "note", "ok", "ok", "ok"]
 
 
 def test_crash_then_replay_restores_everything(bank):

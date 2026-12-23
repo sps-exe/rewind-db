@@ -236,6 +236,28 @@ pre {
   white-space: pre-wrap;
 }
 
+/* What the bank did, line by line */
+
+.log { list-style: none; padding: 0; font-family: ui-monospace, Consolas, monospace; font-size: 15px; line-height: 1.45; }
+.log:empty { display: none; }
+.log li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 8px; padding: 7px 0; animation: appear 0.25s; }
+.log li::before { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font: 700 14px/1 "Segoe UI", system-ui, sans-serif; color: #fff; }
+.log .ok::before { content: "✓"; background: var(--green); }
+.log .stop::before { content: "✕"; background: var(--red); }
+.log .skip::before { content: "–"; background: #7a5b00; }
+.log .note::before { content: "i"; background: var(--soft); }
+.log .stop { font-weight: 700; color: #8e2413; }
+#rebuild-log { max-height: 330px; overflow-y: auto; }
+@keyframes appear { from { opacity: 0; } }
+
+.after-crash, .ending { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.lost, .safe { padding: 14px 16px; border-radius: 12px; }
+.lost { background: var(--red-pale); color: #7c211a; }
+.safe { background: var(--green-pale); color: var(--green-dark); }
+.after-crash p { font-size: 15px; }
+.after-crash ul { list-style: none; padding: 0; margin-top: 6px; font-weight: 700; }
+.after-crash strong { display: block; margin-top: 6px; }
+
 /* Time slider */
 
 .slider { display: grid; grid-template-columns: 48px minmax(0, 1fr) 48px; gap: 12px; align-items: center; }
@@ -250,7 +272,7 @@ pre {
 .lab > p { color: #cfe3dc; margin: 6px 0 16px; }
 .lab > label { max-width: 320px; }
 .lab ul { list-style: none; padding: 0; margin-top: 16px; }
-.lab li {
+#tests > li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 110px;
   gap: 10px 20px;
@@ -258,14 +280,31 @@ pre {
   padding: 16px 0;
   border-top: 1px solid #2c6462;
 }
-.lab li:last-child { padding-bottom: 0; }
-.lab li p { color: #cfe3dc; }
-.lab li .result { grid-column: 1 / -1; }
+#tests > li > div > p { color: #cfe3dc; }
+.story { grid-column: 1 / -1; }
+.story:empty { display: none; }
+.story > * + * { margin-top: 12px; }
+.scene { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 24px; padding: 20px; border-radius: 14px; background: var(--panel); color: var(--ink); }
+h4 { font-size: 17px; line-height: 1.3; }
+.scene .log, .strip { margin-top: 10px; }
+.strip { list-style: none; padding: 6px 12px; background: var(--paper); font-family: ui-monospace, Consolas, monospace; font-size: 15px; }
+.strip li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 9px 4px; border-bottom: 2px dashed #ddd8c8; }
+.strip li:last-child { border-bottom: 0; }
+.strip b { color: var(--green); }
+.strip em { font: 700 13px/1.2 "Segoe UI", system-ui, sans-serif; color: #8e2413; text-align: right; }
+.strip .extra, .strip .moved, .strip .fake, .strip .refused { background: var(--red-pale); }
+.strip .first { background: var(--green-pale); }
+.strip .first em { color: var(--green-dark); }
+.strip .gone { background: repeating-linear-gradient(-45deg, var(--red-pale) 0 8px, #fff 8px 16px); animation: rip 0.8s 0.3s backwards; }
+.strip .gone span, .strip .refused span { text-decoration: line-through; }
+@keyframes rip { from { background: #fff; transform: none; } 50% { transform: translateX(14px) rotate(1.5deg); } }
+.rule { color: #fff; }
+.rule a { color: var(--yellow); min-height: 0; }
 
 footer { padding-top: 24px; padding-bottom: 32px; color: var(--soft); font-size: 16px; }
 
 @media (max-width: 860px) {
-  .columns { grid-template-columns: minmax(0, 1fr); }
+  .columns, .scene { grid-template-columns: minmax(0, 1fr); }
   .steps { grid-template-columns: 1fr 1fr; }
   .book { order: -1; }
   .tape ol { max-height: 122px; }
@@ -287,7 +326,8 @@ footer { padding-top: 24px; padding-bottom: 32px; color: var(--soft); font-size:
   .intro .demo { font-size: 14px; }
   .machine h2 { margin-top: 8px; font-size: 16px; }
   form { grid-template-columns: minmax(0, 1fr); }
-  .lab li { grid-template-columns: minmax(0, 1fr); }
+  #tests > li, .ending { grid-template-columns: minmax(0, 1fr); }
+  .scene { padding: 16px 14px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
